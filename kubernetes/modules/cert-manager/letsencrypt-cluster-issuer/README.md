@@ -219,13 +219,13 @@ module "materialize_instance" {
 | Name | Version |
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.10 |
-| <a name="requirement_kubectl"></a> [kubectl](#requirement\_kubectl) | 3.0.1 |
+| <a name="requirement_kubectl"></a> [kubectl](#requirement\_kubectl) | 3.0.2 |
 
 ## Providers
 
 | Name | Version |
 | ---- | ------- |
-| <a name="provider_kubectl"></a> [kubectl](#provider\_kubectl) | 3.0.1 |
+| <a name="provider_kubectl"></a> [kubectl](#provider\_kubectl) | 3.0.2 |
 
 ## Modules
 
@@ -235,7 +235,7 @@ No modules.
 
 | Name | Type |
 | ---- | ---- |
-| [kubectl_manifest.letsencrypt_cluster_issuer](https://registry.terraform.io/providers/alekc/kubectl/3.0.1/docs/resources/manifest) | resource |
+| [kubectl_manifest.letsencrypt_cluster_issuer](https://registry.terraform.io/providers/alekc/kubectl/3.0.2/docs/resources/manifest) | resource |
 
 ## Inputs
 
