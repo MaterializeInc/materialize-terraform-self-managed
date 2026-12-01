@@ -165,6 +165,13 @@ variable "materialize_namespace" {
   default     = null
 }
 
+variable "materialize_namespace_labels" {
+  description = "Labels that select more Materialize namespaces to admit to Hydra's public port (or the single-domain proxy), for example every environment sharing this Ory. Unlike materialize_namespace, this creates no OAuth2Client, so each instance creates its own."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+}
+
 variable "materialize_console_fqdn" {
   description = "Fully-qualified domain name the Materialize console will be served on (e.g. console.example.com). Required when materialize_namespace is set; used for the OAuth2 redirect URI and Hydra CORS."
   type        = string

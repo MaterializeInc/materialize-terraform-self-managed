@@ -23,6 +23,13 @@ variable "create_namespace" {
   nullable    = false
 }
 
+variable "namespace_labels" {
+  description = "Extra labels for the namespace, for example to match ory-stack's materialize_namespace_labels. Only applies when create_namespace is true."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+}
+
 variable "pod_security_enforce" {
   description = "Enforce the restricted Pod Security Standard on the instance namespace, so Kubernetes rejects pods that don't meet it. The namespace always warns and audits against restricted. Only applies when create_namespace is true."
   type        = bool
