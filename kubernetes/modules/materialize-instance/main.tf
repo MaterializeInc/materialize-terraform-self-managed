@@ -20,7 +20,7 @@ resource "kubernetes_namespace" "instance" {
 
   metadata {
     name   = var.instance_namespace
-    labels = local.pod_security_labels
+    labels = merge(var.namespace_labels, local.pod_security_labels)
   }
 }
 

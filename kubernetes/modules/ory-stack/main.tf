@@ -6,6 +6,10 @@ locals {
   # namespace to Hydra's public listener. Null skips Materialize integration.
   wire_materialize = var.materialize_namespace != null
 
+  # Namespaces admitted to Hydra's public listener: materialize_namespace, and
+  # any namespace matching materialize_namespace_labels.
+  admit_materialize = local.wire_materialize || length(var.materialize_namespace_labels) > 0
+
   # Every browser origin the console is served on: the primary FQDN plus any
   # extras (e.g. a VPN or tailnet hostname fronting the same pods). Feeds the
   # OAuth2 redirect URIs, post-logout URIs, and Hydra CORS, so sign-in works
@@ -806,7 +810,7 @@ locals {
       kratos = { pod_labels = local.kratos_pod_labels, port = 4433, external = !local.single_domain_enabled, materialize = false }
       # Materialize fetches OIDC discovery and the JWKS here, or through the
       # single-domain proxy when that is on.
-      hydra = { pod_labels = local.hydra_pod_labels, port = 4444, external = !local.single_domain_enabled, materialize = local.wire_materialize }
+      hydra = { pod_labels = local.hydra_pod_labels, port = 4444, external = !local.single_domain_enabled, materialize = local.admit_materialize }
     },
     var.deploy_selfservice_ui ? {
       selfservice-ui = { pod_labels = local.ui_pod_labels, port = module.ory_selfservice_ui[0].port, external = true, materialize = false }
@@ -817,7 +821,7 @@ locals {
       polis = { pod_labels = local.polis_pod_labels, port = 8443, external = true, materialize = false }
     } : {},
     local.single_domain_enabled ? {
-      single-domain-proxy = { pod_labels = local.single_domain_proxy_pod_labels, port = 8443, external = true, materialize = local.wire_materialize }
+      single-domain-proxy = { pod_labels = local.single_domain_proxy_pod_labels, port = 8443, external = true, materialize = local.admit_materialize }
     } : {},
   )
 
@@ -893,12 +897,21 @@ resource "kubernetes_network_policy_v1" "ory_public_ingress" {
       }
 
       dynamic "from" {
-        for_each = each.value.materialize ? [var.materialize_namespace] : []
+        for_each = each.value.materialize && local.wire_materialize ? [var.materialize_namespace] : []
         content {
           namespace_selector {
             match_labels = {
               "kubernetes.io/metadata.name" = from.value
             }
+          }
+        }
+      }
+
+      dynamic "from" {
+        for_each = each.value.materialize && length(var.materialize_namespace_labels) > 0 ? [var.materialize_namespace_labels] : []
+        content {
+          namespace_selector {
+            match_labels = from.value
           }
         }
       }
