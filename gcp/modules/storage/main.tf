@@ -23,7 +23,7 @@ resource "google_storage_bucket" "materialize" {
   name          = "${var.prefix}-storage-${var.project_id}"
   location      = var.region
   project       = var.project_id
-  force_destroy = true
+  force_destroy = var.force_destroy
 
   uniform_bucket_level_access = true
 
