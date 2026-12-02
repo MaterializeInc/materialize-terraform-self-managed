@@ -67,3 +67,10 @@ variable "version_ttl" {
   type        = number
   default     = 30
 }
+
+variable "force_destroy" {
+  description = "Let Terraform delete the bucket while it still holds objects. Set to false to protect the data: the bucket then has to be emptied before it can be destroyed."
+  type        = bool
+  default     = true
+  nullable    = false
+}
