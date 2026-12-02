@@ -26,7 +26,7 @@ terraform {
     # version the `nlb` module uses.
     kubectl = {
       source  = "alekc/kubectl"
-      version = "3.0.1"
+      version = "3.0.2"
     }
     random = {
       source  = "hashicorp/random"
