@@ -125,7 +125,7 @@
   ],
   "rangeStrategy": "widen",
   "constraints": {
-    "rust": "1.100.0"
+    "rust": "1.100.1"
   },
   "hostRules": [
     {
