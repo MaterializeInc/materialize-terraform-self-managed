@@ -60,13 +60,13 @@ locals {
   # OPENID_RSA_* are the OIDC token signing keys, base64 of the PEM so the env
   # var stays one line. The private key must be PKCS#8 (Polis rejects PKCS#1).
   secret_data = {
-    DB_URL                  = var.dsn
-    API_KEYS                = local.admin_api_keys
-    NEXTAUTH_SECRET         = local.nextauth_secret
-    POLIS_DB_ENCRYPTION_KEY = local.db_encryption_key
-    CLIENT_SECRET_VERIFIER  = local.client_secret_verifier
-    OPENID_RSA_PRIVATE_KEY  = base64encode(tls_private_key.openid_rsa.private_key_pem_pkcs8)
-    OPENID_RSA_PUBLIC_KEY   = base64encode(tls_private_key.openid_rsa.public_key_pem)
+    DB_URL                 = var.dsn
+    API_KEYS               = local.admin_api_keys
+    NEXTAUTH_SECRET        = local.nextauth_secret
+    DB_ENCRYPTION_KEY      = local.db_encryption_key
+    CLIENT_SECRET_VERIFIER = local.client_secret_verifier
+    OPENID_RSA_PRIVATE_KEY = base64encode(tls_private_key.openid_rsa.private_key_pem_pkcs8)
+    OPENID_RSA_PUBLIC_KEY  = base64encode(tls_private_key.openid_rsa.public_key_pem)
   }
 
   # Hash of the secret data surfaced as a pod annotation so updating any value
@@ -166,9 +166,9 @@ locals {
       hosted            = var.hosted
       idpEnabled        = var.idp_enabled
       dbManualMigration = false
-      # The chart hardcodes DB_ENCRYPTION_KEY as a literal env value, so point
-      # it at the envFrom copy; the kubelet expands $(VAR) from envFrom vars.
-      dbEncryptionKey = "$(POLIS_DB_ENCRYPTION_KEY)"
+      # The chart refuses a non-empty key while its own Secret is disabled. The
+      # container reads DB_ENCRYPTION_KEY from our Secret through envFrom.
+      dbEncryptionKey = ""
       nextAuthUrl     = var.external_url
       nextAuthAcl     = var.nextauth_acl
     }
