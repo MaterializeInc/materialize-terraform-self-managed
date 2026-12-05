@@ -40,6 +40,6 @@ variable "chart_version" {
   description = "Version of the materialize-monitoring-crds chart. It is versioned separately from the monitoring chart."
   type        = string
   # renovate: datasource=docker depName=materializeinc/helm-charts/materialize-monitoring-crds registryUrl=https://ghcr.io
-  default  = "0.3.0"
+  default  = "0.4.0"
   nullable = false
 }
