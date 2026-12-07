@@ -1,0 +1,20 @@
+[Unit]
+Description=Tailscale connector
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Environment=HOME=/home/tailscale
+ExecStartPre=-/usr/bin/docker rm -f tailscale
+ExecStart=/usr/bin/docker run --rm --name tailscale --network host ${kernel_flags}--env-file /etc/tailscale/env -v /etc/tailscale/serve.json:/etc/tailscale/serve.json:ro ${image}
+ExecStop=/usr/bin/docker stop tailscale
+Restart=always
+RestartSec=5
+# The VMs have no SSH access; the serial console is where the connector's
+# logs can be read (gcloud compute instances get-serial-port-output).
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,74 @@
+variable "project_id" {
+  description = "GCP project to run the connectors in."
+  type        = string
+}
+
+variable "region" {
+  description = "Region for the connector instance group."
+  type        = string
+}
+
+variable "name_prefix" {
+  description = "Prefix for resource names."
+  type        = string
+}
+
+variable "network" {
+  description = "Name or self link of the VPC network the connectors join. It needs outbound internet access (for example Cloud NAT)."
+  type        = string
+}
+
+variable "subnetwork" {
+  description = "Name or self link of the subnetwork the connectors join. It must be able to reach the Materialize load balancers."
+  type        = string
+}
+
+variable "tailscale_client_id" {
+  description = "Federated identity client ID the connectors log in with, from tailscale/modules/service."
+  type        = string
+}
+
+variable "tailscale_audience" {
+  description = "Audience the connectors request their Google ID tokens for, from tailscale/modules/service."
+  type        = string
+}
+
+variable "tags" {
+  description = "Tailscale tags the connectors advertise. They must match the federated identity's tags."
+  type        = list(string)
+}
+
+variable "serve_config" {
+  description = "Tailscale serve config (JSON) the connectors apply, from tailscale/modules/service."
+  type        = string
+}
+
+variable "routes" {
+  description = "Optional CIDRs the connectors also advertise as subnet routes. Routing needs kernel networking, so the connectors then run with NET_ADMIN and forward on the host."
+  type        = list(string)
+  default     = []
+}
+
+variable "replicas" {
+  description = "Number of connector VMs. Each hosts the service; 2 or more survives a VM or zone loss."
+  type        = number
+  default     = 2
+}
+
+variable "machine_type" {
+  description = "Machine type for connector VMs."
+  type        = string
+  default     = "e2-small"
+}
+
+variable "tailscale_image" {
+  description = "Tailscale container image."
+  type        = string
+  default     = "ghcr.io/tailscale/tailscale:v1.106.4"
+}
+
+variable "labels" {
+  description = "Labels applied to connector resources."
+  type        = map(string)
+  default     = {}
+}
