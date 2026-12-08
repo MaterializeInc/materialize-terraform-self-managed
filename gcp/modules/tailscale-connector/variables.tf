@@ -9,8 +9,13 @@ variable "region" {
 }
 
 variable "name_prefix" {
-  description = "Prefix for resource names."
+  description = "Prefix for resource names. The service account ID is \"<name_prefix>-tailscale\", which must fit GCP's 30-character limit, so at most 20 characters."
   type        = string
+
+  validation {
+    condition     = can(regex("^[a-z]([-a-z0-9]{0,18}[a-z0-9])?$", var.name_prefix))
+    error_message = "name_prefix must be 1-20 characters of lowercase letters, digits, and hyphens, starting with a letter and not ending with a hyphen."
+  }
 }
 
 variable "network" {

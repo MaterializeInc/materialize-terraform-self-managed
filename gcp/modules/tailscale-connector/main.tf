@@ -24,7 +24,7 @@
 
 resource "google_service_account" "connector" {
   project      = var.project_id
-  account_id   = "${var.name_prefix}-ts"
+  account_id   = "${var.name_prefix}-tailscale"
   display_name = "Tailscale connector (${var.name_prefix})"
 }
 
@@ -39,6 +39,9 @@ locals {
       "TS_AUDIENCE=${var.tailscale_audience}",
       "TS_EXTRA_ARGS=--advertise-tags=${join(",", var.tags)}",
       "TS_SERVE_CONFIG=/etc/tailscale/serve.json",
+      # On COS's stateful /var, so a container restart or reboot keeps the
+      # node and its certificate instead of joining again.
+      "TS_STATE_DIR=/var/lib/tailscale",
       # The connectors resolve with the VPC's DNS, not the tailnet's.
       "TS_ACCEPT_DNS=false",
       "TS_USERSPACE=${local.routing ? "false" : "true"}",

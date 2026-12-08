@@ -51,7 +51,7 @@ No modules.
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_labels"></a> [labels](#input\_labels) | Labels applied to connector resources. | `map(string)` | `{}` | no |
 | <a name="input_machine_type"></a> [machine\_type](#input\_machine\_type) | Machine type for connector VMs. | `string` | `"e2-small"` | no |
-| <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Prefix for resource names. | `string` | n/a | yes |
+| <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Prefix for resource names. The service account ID is "<name\_prefix>-tailscale", which must fit GCP's 30-character limit, so at most 20 characters. | `string` | n/a | yes |
 | <a name="input_network"></a> [network](#input\_network) | Name or self link of the VPC network the connectors join. It needs outbound internet access (for example Cloud NAT). | `string` | n/a | yes |
 | <a name="input_project_id"></a> [project\_id](#input\_project\_id) | GCP project to run the connectors in. | `string` | n/a | yes |
 | <a name="input_region"></a> [region](#input\_region) | Region for the connector instance group. | `string` | n/a | yes |

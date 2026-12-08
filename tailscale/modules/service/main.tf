@@ -26,10 +26,12 @@
  * them. The tailnet must also have HTTPS certificates enabled.
  *
  * Each connector fetches its own Let's Encrypt certificate for the service
- * name the first time it serves HTTPS, which takes about 30 seconds. Let's
+ * name the first time it serves HTTPS, which takes about 30 seconds, and
+ * keeps it across restarts. Every new connector fetches another: Let's
  * Encrypt issues at most 5 certificates for the same name per week, so
- * replacing connectors more often than that leaves new ones unable to serve
- * the console until the limit resets. pgwire is not affected.
+ * creating or replacing more connectors than that in a week (a rolling
+ * update replaces all of them) leaves new ones unable to serve the console
+ * until the limit resets. pgwire is not affected.
  *
  * ## Usage
  *

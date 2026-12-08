@@ -7,7 +7,7 @@ Requires=docker.service
 [Service]
 Environment=HOME=/home/tailscale
 ExecStartPre=-/usr/bin/docker rm -f tailscale
-ExecStart=/usr/bin/docker run --rm --name tailscale --network host ${kernel_flags}--env-file /etc/tailscale/env -v /etc/tailscale/serve.json:/etc/tailscale/serve.json:ro ${image}
+ExecStart=/usr/bin/docker run --rm --name tailscale --network host ${kernel_flags}--env-file /etc/tailscale/env -v /etc/tailscale/serve.json:/etc/tailscale/serve.json:ro -v /var/lib/tailscale:/var/lib/tailscale ${image}
 ExecStop=/usr/bin/docker stop tailscale
 Restart=always
 RestartSec=5
