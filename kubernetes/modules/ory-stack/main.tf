@@ -140,8 +140,8 @@ locals {
 
   # cert-manager Certificate map for the browser-facing services. Polis is added
   # when enabled and its cert is mounted into the chart's TLS-terminating nginx
-  # sidecar.
-  ory_certs = merge(
+  # sidecar. Empty when every service uses the supplied tls_secret_name.
+  ory_certs = { for name, cert in merge(
     local.single_domain_enabled ? {
       single-domain-tls = { fqdn = var.single_domain_fqdn, cluster_svc = null }
       } : {
@@ -155,7 +155,16 @@ locals {
     } : {},
     local.wire_polis ? {
       polis-tls = { fqdn = var.polis_fqdn, cluster_svc = null, extra_dns = var.polis_extra_dns_names }
-  } : {})
+  } : {}) : name => cert if var.tls_secret_name == null }
+
+  # The Secret each service mounts: its own Certificate's, or the supplied one.
+  tls_secrets = {
+    single_domain = coalesce(var.tls_secret_name, "single-domain-tls")
+    hydra         = coalesce(var.tls_secret_name, "hydra-tls")
+    kratos        = coalesce(var.tls_secret_name, "kratos-tls")
+    ui            = coalesce(var.tls_secret_name, "ory-selfservice-ui-tls")
+    polis         = coalesce(var.tls_secret_name, "polis-tls")
+  }
 
   # Baked-in Kratos config that the enterprise setup requires. Callers can
   # override individual keys via var.kratos_helm_values (deep-merged on top).
@@ -369,6 +378,14 @@ resource "kubectl_manifest" "ory_certificate" {
 resource "terraform_data" "input_checks" {
   lifecycle {
     precondition {
+      condition     = var.cert_issuer_ref != null || var.tls_secret_name != null
+      error_message = "Set cert_issuer_ref, or tls_secret_name to use an existing TLS Secret."
+    }
+    precondition {
+      condition     = var.tls_secret_name == null || !var.cert_issuer_signs_cluster_local
+      error_message = "tls_secret_name can't hold cluster.local names, so cert_issuer_signs_cluster_local must be false with it."
+    }
+    precondition {
       condition     = var.kratos_cookie_domain != null || !local.kratos_cookie_domain_required
       error_message = "kratos_cookie_domain must be set: Kratos is on ${local.kratos_host} but its flow pages are on ${join(", ", local.kratos_flow_hosts)}, and Kratos cookies are host-only without it. Set it to the narrowest domain covering all of them, e.g. one that holds only the Ory hostnames. Every host under that domain receives the Kratos session cookie, so do not use a domain shared with other apps."
     }
@@ -405,7 +422,7 @@ module "ory_kratos" {
   image_pull_secrets = [kubernetes_secret.ory_oel_registry.metadata[0].name]
 
   # Proxy terminates TLS in single-domain mode, so Kratos serves plain HTTP.
-  tls_cert_secret_name = local.tls_terminated_by_proxy ? null : "kratos-tls"
+  tls_cert_secret_name = local.tls_terminated_by_proxy ? null : local.tls_secrets.kratos
 
   node_selector = var.node_selector
 
@@ -481,7 +498,7 @@ module "ory_hydra" {
   image_pull_secrets = [kubernetes_secret.ory_oel_registry.metadata[0].name]
 
   # Proxy terminates TLS in single-domain mode, so Hydra serves plain HTTP.
-  tls_cert_secret_name = local.tls_terminated_by_proxy ? null : "hydra-tls"
+  tls_cert_secret_name = local.tls_terminated_by_proxy ? null : local.tls_secrets.hydra
 
   cors_allowed_origins = local.wire_materialize ? [for fqdn in local.materialize_console_fqdns : "https://${fqdn}"] : []
 
@@ -509,7 +526,7 @@ module "ory_hydra" {
     )
     api_key_header = module.ory_selfservice_ui[0].token_hook_api_key_header
     api_key        = module.ory_selfservice_ui[0].token_hook_api_key
-    ca_secret_name = var.cert_issuer_signs_cluster_local ? "ory-selfservice-ui-tls" : null
+    ca_secret_name = var.cert_issuer_signs_cluster_local ? local.tls_secrets.ui : null
   } : null
 
   helm_values = provider::deepmerge::mergo(local.hydra_helm_values_baseline, local.hydra_dcr_values, var.hydra_helm_values)
@@ -556,7 +573,7 @@ module "ory_selfservice_ui" {
 
   # The UI keeps its own hostname (off the single-domain proxy, since its assets
   # are root-mounted), so it terminates its own TLS in both modes.
-  tls_cert_secret_name = "ory-selfservice-ui-tls"
+  tls_cert_secret_name = local.tls_secrets.ui
 
   # Trust the in-cluster self-signed CA only when the UI's server-side calls to
   # Kratos go over HTTPS: the cluster.local-signing case in per-service mode. In
@@ -642,9 +659,9 @@ module "ory_polis" {
   client_secret_verifier = var.polis_client_secret_verifier
   secrets_supplied       = var.secrets_supplied
 
-  # cert-manager Secret consumed by the chart's TLS-terminating nginx sidecar.
-  # Matches the Certificate created for the polis-tls entry in ory_certs above.
-  tls_secret_name = "polis-tls"
+  # Secret consumed by the chart's TLS-terminating nginx sidecar: the polis-tls
+  # Certificate in ory_certs above, or the supplied one.
+  tls_secret_name = local.tls_secrets.polis
 
   node_selector = var.node_selector
 
@@ -653,7 +670,7 @@ module "ory_polis" {
   depends_on = [
     kubernetes_namespace.ory,
     kubernetes_secret.ory_oel_registry,
-    kubectl_manifest.ory_certificate["polis-tls"],
+    kubectl_manifest.ory_certificate,
   ]
 }
 
@@ -1174,7 +1191,7 @@ resource "kubernetes_deployment_v1" "single_domain_proxy" {
         volume {
           name = "tls"
           secret {
-            secret_name = "single-domain-tls"
+            secret_name = local.tls_secrets.single_domain
           }
         }
 
