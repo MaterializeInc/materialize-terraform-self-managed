@@ -34,6 +34,30 @@ use both.
   outbound internet access, for example through Cloud NAT. The connectors have
   no public IP and accept no inbound connections.
 
+## Who can host the service
+
+The connectors join the tailnet with their service account's Google ID token,
+and the tailnet auto-approves them as hosts of the service and of any routes.
+So anyone who can get an ID token for that service account can add a host
+that receives clients' connections. On GCP that includes anyone who can
+create tokens for the service account (`iam.serviceAccounts.getOpenIdToken`,
+for example through Service Account Token Creator) and anyone who can start a
+VM that runs as it (`iam.serviceAccounts.actAs` plus permission to create
+instances), which by default includes project Editors.
+
+Such a host gets its own valid certificate for the service name, so it can
+serve a fake console. It can also stand in for Materialize on the SQL port,
+where a client that doesn't verify the server's certificate would send it
+its password.
+
+To limit this:
+
+- Grant those permissions on the connector service account to as few
+  principals as you can, and keep the connectors in a project with few
+  Editors.
+- Have SQL clients verify the server's certificate. See the connection step
+  below.
+
 ## Self-managed
 
 This adds Tailscale access to a deployment built from this repository's GCP
@@ -104,13 +128,17 @@ modules, such as [`gcp/examples/simple`](../gcp/examples/simple).
    - SQL:
 
      ```sh
-     psql "host=materialize.tail1234.ts.net port=6875 user=<user> dbname=materialize sslmode=require"
+     psql "host=materialize.tail1234.ts.net port=6875 user=<user> dbname=materialize sslmode=verify-full sslrootcert=<ca.crt>"
      ```
 
      TLS is end to end between the client and Materialize, so the client sees
-     the environment's own certificate, not one from Tailscale. With the
-     default self-signed issuer that certificate doesn't cover the tailnet
-     name, so `sslmode=verify-full` fails.
+     the environment's own certificate, not one from Tailscale. For
+     `verify-full` to pass, that certificate has to cover the service name:
+     add it to the `materialize-instance` module's
+     `balancerd_extra_dns_names`. `sslrootcert` is the CA that issued it,
+     which for the default self-signed issuer is the `ca.crt` in balancerd's
+     certificate Secret. Avoid `sslmode=require`, which doesn't verify the
+     server at all (see [Who can host the service](#who-can-host-the-service)).
 
 Let's Encrypt issues at most 5 certificates per name per week, and each new
 connector fetches one. See the
