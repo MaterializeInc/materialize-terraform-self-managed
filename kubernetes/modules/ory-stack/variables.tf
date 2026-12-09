@@ -168,7 +168,7 @@ variable "cert_issuer_ref" {
 }
 
 variable "tls_secret_name" {
-  description = "Name of an existing Secret in var.namespace holding the certificate every browser-facing service presents, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). It must cover each hostname in use (single_domain_fqdn or hydra_fqdn and kratos_fqdn, ui_fqdn, polis_fqdn), for example a wildcard. Replaces the cert-manager Certificates that var.cert_issuer_ref would otherwise request, and needs var.cert_issuer_signs_cluster_local to be false. The module does not restart anything when the Secret changes. Null uses var.cert_issuer_ref."
+  description = "Name of an existing Secret in var.namespace holding the certificate every browser-facing service presents, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). It must cover each hostname in use (single_domain_fqdn or hydra_fqdn and kratos_fqdn, ui_fqdn, polis_fqdn), for example a wildcard. Replaces the cert-manager Certificates that var.cert_issuer_ref would otherwise request, and needs var.cert_issuer_signs_cluster_local to be false. The Secret must exist before the Ory releases install, or they wait out their install timeout. When the module creates the namespace, create the Secret in the namespace output and pass its name from that resource (for example kubernetes_secret_v1.ory_tls.metadata[0].name), so it is created after the namespace and before the releases. The module does not restart anything when the Secret changes. Null uses var.cert_issuer_ref."
   type        = string
   default     = null
 
