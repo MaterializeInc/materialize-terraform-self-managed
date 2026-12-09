@@ -78,11 +78,11 @@ locals {
 
   buckets = {
     loki = {
-      name           = "${var.prefix}-mzmon-logs-${var.project_id}"
+      name           = "${var.prefix}-mzmon-logs-${random_id.bucket_suffix.hex}"
       retention_days = var.logs_retention_days
     }
     thanos = {
-      name           = "${var.prefix}-mzmon-metrics-${var.project_id}"
+      name           = "${var.prefix}-mzmon-metrics-${random_id.bucket_suffix.hex}"
       retention_days = var.metrics_retention_days
     }
   }
@@ -91,6 +91,11 @@ locals {
 # ==============================================================================
 # Buckets
 # ==============================================================================
+
+# GCS bucket names are global, so a predictable name can be squatted.
+resource "random_id" "bucket_suffix" {
+  byte_length = 4
+}
 
 resource "google_storage_bucket" "telemetry" {
   for_each = local.buckets
@@ -167,6 +172,11 @@ resource "google_storage_bucket" "telemetry" {
   }
 
   labels = var.labels
+
+  # Buckets created before the random suffix keep their name instead of being replaced.
+  lifecycle {
+    ignore_changes = [name]
+  }
 }
 
 # ==============================================================================
