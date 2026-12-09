@@ -19,8 +19,13 @@ locals {
 
 }
 
+resource "random_id" "bucket_suffix" {
+  byte_length = 4
+}
+
 resource "google_storage_bucket" "materialize" {
-  name          = "${var.prefix}-storage-${var.project_id}"
+  # GCS bucket names are global, so a predictable name can be squatted.
+  name          = "${var.prefix}-storage-${random_id.bucket_suffix.hex}"
   location      = var.region
   project       = var.project_id
   force_destroy = var.force_destroy
@@ -50,6 +55,11 @@ resource "google_storage_bucket" "materialize" {
 
 
   labels = var.labels
+
+  # Buckets created before the random suffix keep their name instead of being replaced.
+  lifecycle {
+    ignore_changes = [name]
+  }
 }
 
 resource "google_storage_bucket_iam_member" "materialize_storage" {
