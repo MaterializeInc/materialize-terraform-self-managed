@@ -350,7 +350,7 @@ resource "kubernetes_secret" "ory_oel_registry" {
 #
 # None are requested when var.tls_secret_name names an existing Secret.
 resource "kubectl_manifest" "ory_certificate" {
-  for_each = var.tls_secret_name == null ? local.ory_certs : {}
+  for_each = { for name, cert in local.ory_certs : name => cert if var.tls_secret_name == null }
 
   yaml_body = yamlencode({
     apiVersion = "cert-manager.io/v1"
