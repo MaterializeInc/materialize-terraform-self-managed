@@ -140,7 +140,7 @@ locals {
 
   # cert-manager Certificate map for the browser-facing services. Polis is added
   # when enabled and its cert is mounted into the chart's TLS-terminating nginx
-  # sidecar. Empty when every service uses the supplied tls_secret_name.
+  # sidecar. Empty when every service uses the supplied tls_certificate_pem.
   ory_certs = { for name, cert in merge(
     local.single_domain_enabled ? {
       single-domain-tls = { fqdn = var.single_domain_fqdn, cluster_svc = null }
@@ -155,15 +155,18 @@ locals {
     } : {},
     local.wire_polis ? {
       polis-tls = { fqdn = var.polis_fqdn, cluster_svc = null, extra_dns = var.polis_extra_dns_names }
-  } : {}) : name => cert if var.tls_secret_name == null }
+  } : {}) : name => cert if !local.tls_certificate_supplied }
+
+  tls_certificate_supplied = var.tls_certificate_pem != null
+  supplied_tls_secret      = one(kubernetes_secret.ory_tls[*].metadata[0].name)
 
   # The Secret each service mounts: its own Certificate's, or the supplied one.
   tls_secrets = {
-    single_domain = coalesce(var.tls_secret_name, "single-domain-tls")
-    hydra         = coalesce(var.tls_secret_name, "hydra-tls")
-    kratos        = coalesce(var.tls_secret_name, "kratos-tls")
-    ui            = coalesce(var.tls_secret_name, "ory-selfservice-ui-tls")
-    polis         = coalesce(var.tls_secret_name, "polis-tls")
+    single_domain = coalesce(local.supplied_tls_secret, "single-domain-tls")
+    hydra         = coalesce(local.supplied_tls_secret, "hydra-tls")
+    kratos        = coalesce(local.supplied_tls_secret, "kratos-tls")
+    ui            = coalesce(local.supplied_tls_secret, "ory-selfservice-ui-tls")
+    polis         = coalesce(local.supplied_tls_secret, "polis-tls")
   }
 
   # Baked-in Kratos config that the enterprise setup requires. Callers can
@@ -375,15 +378,37 @@ resource "kubectl_manifest" "ory_certificate" {
 
 # Input checks that span several variables ----------------------------------
 
+resource "kubernetes_secret" "ory_tls" {
+  count = local.tls_certificate_supplied ? 1 : 0
+
+  metadata {
+    name      = "ory-tls"
+    namespace = var.namespace
+  }
+
+  type = "kubernetes.io/tls"
+
+  data = {
+    "tls.crt" = var.tls_certificate_pem
+    "tls.key" = var.tls_private_key_pem
+  }
+
+  depends_on = [kubernetes_namespace.ory]
+}
+
 resource "terraform_data" "input_checks" {
   lifecycle {
     precondition {
-      condition     = var.cert_issuer_ref != null || var.tls_secret_name != null
-      error_message = "Set cert_issuer_ref, or tls_secret_name to use an existing TLS Secret."
+      condition     = var.cert_issuer_ref != null || local.tls_certificate_supplied
+      error_message = "Set cert_issuer_ref, or tls_certificate_pem to use a certificate you supply."
     }
     precondition {
-      condition     = var.tls_secret_name == null || !var.cert_issuer_signs_cluster_local
-      error_message = "tls_secret_name can't hold cluster.local names, so cert_issuer_signs_cluster_local must be false with it."
+      condition     = (var.tls_certificate_pem == null) == (var.tls_private_key_pem == null)
+      error_message = "Set tls_certificate_pem and tls_private_key_pem together."
+    }
+    precondition {
+      condition     = !local.tls_certificate_supplied || !var.cert_issuer_signs_cluster_local
+      error_message = "tls_certificate_pem can't hold cluster.local names, so cert_issuer_signs_cluster_local must be false with it."
     }
     precondition {
       condition     = var.kratos_cookie_domain != null || !local.kratos_cookie_domain_required

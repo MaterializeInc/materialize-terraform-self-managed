@@ -159,7 +159,7 @@ variable "selfservice_ui_image_repository" {
 # TLS -------------------------------------------------------------------------
 
 variable "cert_issuer_ref" {
-  description = "cert-manager issuer reference used for the browser-facing TLS certificates. Object with 'name' and 'kind' (e.g. {name = '...', kind = 'ClusterIssuer'}). Required unless tls_secret_name is set."
+  description = "cert-manager issuer reference used for the browser-facing TLS certificates. Object with 'name' and 'kind' (e.g. {name = '...', kind = 'ClusterIssuer'}). Required unless tls_certificate_pem is set."
   type = object({
     name = string
     kind = string
@@ -167,10 +167,17 @@ variable "cert_issuer_ref" {
   default = null
 }
 
-variable "tls_secret_name" {
-  description = "An existing kubernetes.io/tls Secret in the Ory namespace that every browser-facing service uses instead of a cert-manager Certificate, e.g. a wildcard certificate covering all the Ory hostnames. When set, the module creates no Certificates and cert_issuer_ref is not needed. The certificate can't hold cluster.local names, so cert_issuer_signs_cluster_local must be false."
+variable "tls_certificate_pem" {
+  description = "A PEM certificate, with its chain, that every browser-facing service uses instead of a cert-manager Certificate, e.g. a wildcard covering all the Ory hostnames. The module stores it and tls_private_key_pem in a kubernetes.io/tls Secret and creates no Certificates, so cert_issuer_ref is not needed. The certificate can't hold cluster.local names, so cert_issuer_signs_cluster_local must be false. Must not be sensitive, since it decides which resources the module creates. Changing it updates the Secret in place."
   type        = string
   default     = null
+}
+
+variable "tls_private_key_pem" {
+  description = "The PEM private key for tls_certificate_pem. Required when tls_certificate_pem is set."
+  type        = string
+  default     = null
+  sensitive   = true
 }
 
 variable "cert_issuer_signs_cluster_local" {
