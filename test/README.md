@@ -254,7 +254,7 @@ Triggered when a PR enters GitHub's merge queue. Runs lint **and** the three pro
 A reusable workflow (`workflow_call`) consumed by both `pr.yml` and `merge_queue.yml`. It runs three jobs:
 
 - **Terraform Lint** -- `terraform fmt -check -recursive` and `tflint --recursive`
-- **Validate Simple Examples** -- `terraform init -backend=false && terraform validate` for each example directory (`aws/examples/simple`, `azure/examples/simple`, `gcp/examples/simple`)
+- **Validate Simple Examples** -- `terraform init -backend=false -lockfile=readonly && terraform validate` for each example directory (`aws/examples/simple`, `azure/examples/simple`, `gcp/examples/simple`)
 - **Rust Tests Lint** -- `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo deny check` on the test harness
 
 ### `test-aws.yml` -- AWS integration tests
