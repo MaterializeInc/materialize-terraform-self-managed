@@ -1,6 +1,9 @@
-output "instance_group" {
-  description = "Self link of the connector instance group."
-  value       = google_compute_region_instance_group_manager.connector.instance_group
+output "instance_groups" {
+  description = "Self links of the connector instance groups, one per zone."
+  value = concat(
+    [google_compute_instance_group_manager.first.instance_group],
+    [for g in google_compute_instance_group_manager.others : g.instance_group],
+  )
 }
 
 output "service_account_email" {

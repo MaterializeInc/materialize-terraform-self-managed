@@ -26,11 +26,13 @@ them. The tailnet must also have HTTPS certificates enabled.
 
 Each connector fetches its own Let's Encrypt certificate for the service
 name the first time it serves HTTPS, which takes about 30 seconds, and
-keeps it across restarts. Every new connector fetches another: Let's
-Encrypt issues at most 5 certificates for the same name per week, so
-creating or replacing more connectors than that in a week (a rolling
-update replaces all of them) leaves new ones unable to serve the console
-until the limit resets. pgwire is not affected.
+keeps it with the rest of its Tailscale state. Let's Encrypt issues at
+most 5 certificates for the same name per week. The GCP connector module
+keeps that state on a disk that survives rolling updates and autohealing,
+so only new connectors order certificates. A connector module that loses
+its state on replacement would order one per connector per update, and
+after 5 in a week new connectors couldn't serve the console until the
+limit reset. pgwire is not affected.
 
 ## Usage
 

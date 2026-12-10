@@ -55,7 +55,7 @@ variable "routes" {
 }
 
 variable "replicas" {
-  description = "Number of connector VMs. Each hosts the service; 2 or more survives a VM or zone loss."
+  description = "Number of connector VMs, each in its own zone, when zones is null. Each hosts the service; 2 or more keeps it up through updates and a VM or zone loss."
   type        = number
   default     = 2
 }
@@ -76,4 +76,15 @@ variable "labels" {
   description = "Labels applied to connector resources."
   type        = map(string)
   default     = {}
+}
+
+variable "zones" {
+  description = "Zones to run the connectors in, one connector per zone; the first is updated before the others. Null runs var.replicas connectors in the region's first zones."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition     = var.zones == null || length(coalesce(var.zones, [])) > 0
+    error_message = "zones must not be empty."
+  }
 }

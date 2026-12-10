@@ -140,10 +140,11 @@ modules, such as [`gcp/examples/simple`](../gcp/examples/simple).
      certificate Secret. Avoid `sslmode=require`, which doesn't verify the
      server at all (see [Who can host the service](#who-can-host-the-service)).
 
-Let's Encrypt issues at most 5 certificates per name per week, and each new
-connector fetches one. See the
-[service module](modules/service) for what that means when replacing
-connectors.
+Let's Encrypt issues at most 5 certificates per name per week. Each
+connector orders one the first time it serves HTTPS and keeps it on its state
+disk, so updates and autohealing reuse the certificates the connectors already
+have. Adding connectors, by raising `replicas` or adding zones, orders new
+ones, so avoid adding more than a few in a week.
 
 ## BYOC
 
