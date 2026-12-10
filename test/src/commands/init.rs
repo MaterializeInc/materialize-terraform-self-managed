@@ -11,7 +11,7 @@ use crate::helpers::{
 };
 use crate::types::{CloudProvider, CommonTfVars, KindOryTfVars, TfVars};
 
-/// Initializes a new test run: copies example .tf files, writes tfvars,
+/// Initializes a new test run: copies example .tf files and lock file, writes tfvars,
 /// runs `terraform init`. Returns the path to the new test run directory.
 pub async fn phase_init(provider_args: &InitProvider) -> Result<PathBuf> {
     ci_log_group("Init", || async {
@@ -89,9 +89,14 @@ pub async fn phase_init(provider_args: &InitProvider) -> Result<PathBuf> {
         }
 
         println!("\nRunning terraform init...");
-        let init_result = run_cmd(Command::new("terraform").arg("init").current_dir(&dest))
-            .await
-            .context("terraform init failed");
+        // Fail rather than install a provider the example's lock file does not pin.
+        let init_result = run_cmd(
+            Command::new("terraform")
+                .args(["init", "-lockfile=readonly"])
+                .current_dir(&dest),
+        )
+        .await
+        .context("terraform init failed");
         if let Err(e) = init_result {
             // A failed init returns before `run --destroy-on-failure` gets a
             // test run to destroy, so the just-created kind cluster would
@@ -125,6 +130,13 @@ pub(crate) async fn copy_example_files(
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
 
+        let file_type = entry.file_type().await?;
+        if name_str == ".terraform.lock.hcl" && file_type.is_file() {
+            tokio::fs::copy(entry.path(), dest.join(&name)).await?;
+            println!("  Copied {}", name_str);
+            continue;
+        }
+
         // Skip files we don't want to copy
         if !name_str.ends_with(".tf")
             || name_str == "dev_variables.tf"
@@ -133,7 +145,6 @@ pub(crate) async fn copy_example_files(
             continue;
         }
 
-        let file_type = entry.file_type().await?;
         if file_type.is_file() {
             let content = tokio::fs::read_to_string(entry.path()).await?;
             let rewritten = rewrite_module_sources(&content, provider)?;

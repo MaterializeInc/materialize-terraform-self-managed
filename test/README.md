@@ -69,7 +69,7 @@ cargo run -- run <provider> [OPTIONS]
 
 ### `init` -- Create a test environment
 
-Copies the example Terraform files, generates a `terraform.tfvars.json`, and runs `terraform init`. Prints a test run ID for use with subsequent commands.
+Copies the example Terraform files and provider lock file, generates a `terraform.tfvars.json`, and runs `terraform init -lockfile=readonly`. Prints a test run ID for use with subsequent commands.
 
 ```sh
 cargo run -- init aws \
