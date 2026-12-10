@@ -25,6 +25,11 @@
  * (and of any routes), so replaced connectors serve without anyone approving
  * them. The tailnet must also have HTTPS certificates enabled.
  *
+ * The module reads the policy at plan time and stops before creating anything
+ * if those entries are missing, naming what to add. Reading the policy needs
+ * an API key or OAuth client with policy read access; set
+ * `check_tailnet_policy = false` to skip the check.
+ *
  * Each connector fetches its own Let's Encrypt certificate for the service
  * name the first time it serves HTTPS, which takes about 30 seconds, and
  * keeps it with the rest of its Tailscale state. Let's Encrypt issues at
@@ -93,10 +98,82 @@ locals {
   }
 }
 
+locals {
+  policy_additions = merge(
+    {
+      tagOwners = { for t in var.tags : t => var.tag_owners }
+      autoApprovers = merge(
+        { services = { (local.service) = var.tags } },
+        length(var.routes) > 0 ? { routes = { for r in var.routes : r => var.tags } } : {},
+      )
+    },
+    length(var.access_sources) > 0 ? {
+      grants = [{ src = var.access_sources, dst = [local.service], ip = local.ports }]
+    } : {},
+  )
+}
+
+data "tailscale_acl" "current" {
+  count = var.check_tailnet_policy ? 1 : 0
+}
+
+locals {
+  policy = var.check_tailnet_policy ? jsondecode(data.tailscale_acl.current[0].json) : null
+
+  # Tags with no tagOwners entry. Tailscale refuses a federated identity
+  # whose tags aren't defined.
+  undefined_tags = [for t in var.tags : t if !contains(keys(try(local.policy.tagOwners, {})), t)]
+
+  # A device is auto-approved when any of its tags is listed.
+  service_approved = length(setintersection(
+    try(local.policy.autoApprovers.services[local.service], []),
+    var.tags,
+  )) > 0
+
+  route_approvers = try(local.policy.autoApprovers.routes, {})
+
+  # Routes with no autoApprovers entry, for the route or a CIDR containing
+  # it, that lists one of the tags.
+  unapproved_routes = [for r in var.routes : r if !anytrue([
+    for cidr, approvers in local.route_approvers : try(
+      length(setintersection(approvers, var.tags)) > 0
+      && tonumber(split("/", cidr)[1]) <= tonumber(split("/", r)[1])
+      && cidrhost("${cidrhost(r, 0)}/${split("/", cidr)[1]}", 0) == cidrhost(cidr, 0),
+      false,
+    )
+  ])]
+}
+
+# Checks the tailnet policy before anything is created, so a missing entry
+# fails the plan with what to add rather than failing partway through the
+# apply or leaving connectors waiting for approval.
+resource "terraform_data" "policy_check" {
+  count = var.check_tailnet_policy ? 1 : 0
+
+  input = local.service
+
+  lifecycle {
+    precondition {
+      condition     = length(local.undefined_tags) == 0
+      error_message = "The tailnet policy has no tagOwners entry for ${join(", ", local.undefined_tags)}. Add these entries (the policy_additions output) to the tailnet policy, then plan again: ${jsonencode(local.policy_additions)}"
+    }
+    precondition {
+      condition     = local.service_approved
+      error_message = "The tailnet policy's autoApprovers.services doesn't let ${join(" or ", var.tags)} host ${local.service}, so new connectors would wait for manual approval. Add these entries (the policy_additions output) to the tailnet policy, then plan again: ${jsonencode(local.policy_additions)}"
+    }
+    precondition {
+      condition     = length(local.unapproved_routes) == 0
+      error_message = "The tailnet policy's autoApprovers.routes doesn't let ${join(" or ", var.tags)} advertise ${join(", ", local.unapproved_routes)}. Add these entries (the policy_additions output) to the tailnet policy, then plan again: ${jsonencode(local.policy_additions)}"
+    }
+  }
+}
+
 resource "tailscale_service" "this" {
   name    = local.service
   comment = "Materialize ${var.service_name}"
   ports   = local.ports
+
+  depends_on = [terraform_data.policy_check]
 }
 
 resource "tailscale_federated_identity" "connector" {
@@ -106,4 +183,6 @@ resource "tailscale_federated_identity" "connector" {
   issuer             = var.issuer
   subject            = var.subject
   custom_claim_rules = length(var.custom_claim_rules) > 0 ? var.custom_claim_rules : null
+
+  depends_on = [terraform_data.policy_check]
 }

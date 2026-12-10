@@ -45,16 +45,5 @@ output "routes" {
 
 output "policy_additions" {
   description = "Entries to merge into the tailnet policy: tagOwners for the connector tags, autoApprovers for the service and any routes, and (with access_sources) a grant to the service."
-  value = merge(
-    {
-      tagOwners = { for t in var.tags : t => var.tag_owners }
-      autoApprovers = merge(
-        { services = { (local.service) = var.tags } },
-        length(var.routes) > 0 ? { routes = { for r in var.routes : r => var.tags } } : {},
-      )
-    },
-    length(var.access_sources) > 0 ? {
-      grants = [{ src = var.access_sources, dst = [local.service], ip = local.ports }]
-    } : {},
-  )
+  value       = local.policy_additions
 }
