@@ -32,7 +32,8 @@ use both.
   auto-approval of the connectors as hosts of the service and of any routes.
 - A subnetwork for the connectors that can reach the load balancers and has
   outbound internet access, for example through Cloud NAT. The connectors have
-  no public IP and accept no inbound connections.
+  no public IP. The only inbound traffic they accept is Google's health checks
+  on port 9002, which serves Tailscale's `/healthz` and nothing else.
 
 ## Who can host the service
 

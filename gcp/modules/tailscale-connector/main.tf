@@ -25,9 +25,19 @@
  * others. Only a new connector, from raising
  * `replicas` or adding a zone, orders a new certificate.
  *
- * The VMs have no public IP and no inbound firewall rules. Tailscale dials
- * out, so the subnetwork needs outbound internet access (for example Cloud
- * NAT). Traffic reaches the load balancers from the connectors' own
+ * Each connector serves Tailscale's `/healthz` on `health_check_port`. It
+ * returns 200 once the connector has joined the tailnet. After
+ * `autohealing_initial_delay`, a VM that fails the check for about 30 seconds
+ * is recreated, for example one whose Tailscale container is stuck. A rolling
+ * update also waits for the first zone's connector to pass the check before
+ * recreating the others.
+ *
+ * The VMs have no public IP. Their only inbound traffic is Google's health
+ * checks: one VPC firewall rule admits Google's health-check ranges to
+ * `health_check_port` on the connectors' service account, and the same rule
+ * on each VM's host firewall. Nothing else listens on that port. Tailscale
+ * dials out, so the subnetwork needs outbound internet access (for example
+ * Cloud NAT). Traffic reaches the load balancers from the connectors' own
  * addresses.
  */
 
@@ -54,6 +64,10 @@ locals {
       # The connectors resolve with the VPC's DNS, not the tailnet's.
       "TS_ACCEPT_DNS=false",
       "TS_USERSPACE=${local.routing ? "false" : "true"}",
+      # /healthz returns 200 once the node has a tailnet address, and 503
+      # before that. It's the only endpoint on this port.
+      "TS_ENABLE_HEALTH_CHECK=true",
+      "TS_LOCAL_ADDR_PORT=0.0.0.0:${var.health_check_port}",
     ],
     local.routing ? ["TS_ROUTES=${join(",", var.routes)}"] : [],
     [""],
@@ -112,6 +126,9 @@ locals {
     ]
     runcmd = concat(
       local.mount_state,
+      # COS's host firewall drops inbound traffic except SSH; admit the
+      # health checkers to /healthz only.
+      [for r in local.health_check_ranges : "iptables -w -A INPUT -p tcp -s ${r} --dport ${var.health_check_port} -j ACCEPT"],
       local.routing ? local.routing_setup : [],
       [
         "systemctl daemon-reload",
@@ -169,6 +186,42 @@ resource "google_compute_instance_template" "connector" {
   }
 }
 
+# Google's health checkers probe from these ranges.
+# https://cloud.google.com/load-balancing/docs/health-check-concepts#ip-ranges
+locals {
+  health_check_ranges = ["35.191.0.0/16", "130.211.0.0/22"]
+}
+
+resource "google_compute_health_check" "connector" {
+  project             = var.project_id
+  name                = "${var.name_prefix}-ts-health"
+  check_interval_sec  = 10
+  timeout_sec         = 5
+  healthy_threshold   = 2
+  unhealthy_threshold = 3
+
+  http_health_check {
+    port         = var.health_check_port
+    request_path = "/healthz"
+  }
+}
+
+resource "google_compute_firewall" "health_check" {
+  project     = coalesce(var.network_project_id, var.project_id)
+  name        = "${var.name_prefix}-ts-health"
+  network     = var.network
+  description = "Google health checks to the Tailscale connectors' /healthz"
+  direction   = "INGRESS"
+
+  source_ranges           = local.health_check_ranges
+  target_service_accounts = [google_service_account.connector.email]
+
+  allow {
+    protocol = "tcp"
+    ports    = [tostring(var.health_check_port)]
+  }
+}
+
 data "google_compute_zones" "available" {
   project = var.project_id
   region  = var.region
@@ -206,6 +259,11 @@ resource "google_compute_instance_group_manager" "first" {
     delete_rule = "ON_PERMANENT_INSTANCE_DELETION"
   }
 
+  auto_healing_policies {
+    health_check      = google_compute_health_check.connector.id
+    initial_delay_sec = var.autohealing_initial_delay
+  }
+
   update_policy {
     type                  = "PROACTIVE"
     minimal_action        = "REPLACE"
@@ -214,9 +272,11 @@ resource "google_compute_instance_group_manager" "first" {
     max_unavailable_fixed = 1
   }
 
-  # Hold the other groups' updates until this one has recreated its VM.
+  # Hold the other groups' updates until this one's recreated VM is serving:
+  # with autohealing, the group is stable only once the VM passes its health
+  # check.
   wait_for_instances        = true
-  wait_for_instances_status = "UPDATED"
+  wait_for_instances_status = "STABLE"
 }
 
 resource "google_compute_instance_group_manager" "others" {
@@ -235,6 +295,11 @@ resource "google_compute_instance_group_manager" "others" {
   stateful_disk {
     device_name = local.state_disk_name
     delete_rule = "ON_PERMANENT_INSTANCE_DELETION"
+  }
+
+  auto_healing_policies {
+    health_check      = google_compute_health_check.connector.id
+    initial_delay_sec = var.autohealing_initial_delay
   }
 
   update_policy {

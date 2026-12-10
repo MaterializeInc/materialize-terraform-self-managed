@@ -23,6 +23,12 @@ variable "network" {
   type        = string
 }
 
+variable "network_project_id" {
+  description = "Project that owns the network, for its health-check firewall rule. Null means project_id; set it for a Shared VPC host project."
+  type        = string
+  default     = null
+}
+
 variable "subnetwork" {
   description = "Name or self link of the subnetwork the connectors join. It must be able to reach the Materialize load balancers."
   type        = string
@@ -87,4 +93,16 @@ variable "zones" {
     condition     = var.zones == null || length(coalesce(var.zones, [])) > 0
     error_message = "zones must not be empty."
   }
+}
+
+variable "health_check_port" {
+  description = "Port the connectors serve Tailscale's /healthz on, for autohealing. Only Google's health-check ranges are admitted to it."
+  type        = number
+  default     = 9002
+}
+
+variable "autohealing_initial_delay" {
+  description = "Seconds after a VM starts before failed health checks can recreate it. Covers boot, pulling the image and joining the tailnet."
+  type        = number
+  default     = 300
 }

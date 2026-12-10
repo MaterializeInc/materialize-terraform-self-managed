@@ -24,9 +24,19 @@ the first zone's connector and waits for its VM before recreating the
 others. Only a new connector, from raising
 `replicas` or adding a zone, orders a new certificate.
 
-The VMs have no public IP and no inbound firewall rules. Tailscale dials
-out, so the subnetwork needs outbound internet access (for example Cloud
-NAT). Traffic reaches the load balancers from the connectors' own
+Each connector serves Tailscale's `/healthz` on `health_check_port`. It
+returns 200 once the connector has joined the tailnet. After
+`autohealing_initial_delay`, a VM that fails the check for about 30 seconds
+is recreated, for example one whose Tailscale container is stuck. A rolling
+update also waits for the first zone's connector to pass the check before
+recreating the others.
+
+The VMs have no public IP. Their only inbound traffic is Google's health
+checks: one VPC firewall rule admits Google's health-check ranges to
+`health_check_port` on the connectors' service account, and the same rule
+on each VM's host firewall. Nothing else listens on that port. Tailscale
+dials out, so the subnetwork needs outbound internet access (for example
+Cloud NAT). Traffic reaches the load balancers from the connectors' own
 addresses.
 
 ## Requirements
@@ -50,6 +60,8 @@ No modules.
 
 | Name | Type |
 | ---- | ---- |
+| [google_compute_firewall.health_check](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_firewall) | resource |
+| [google_compute_health_check.connector](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_health_check) | resource |
 | [google_compute_instance_group_manager.first](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_group_manager) | resource |
 | [google_compute_instance_group_manager.others](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_group_manager) | resource |
 | [google_compute_instance_template.connector](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template) | resource |
@@ -60,10 +72,13 @@ No modules.
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
+| <a name="input_autohealing_initial_delay"></a> [autohealing\_initial\_delay](#input\_autohealing\_initial\_delay) | Seconds after a VM starts before failed health checks can recreate it. Covers boot, pulling the image and joining the tailnet. | `number` | `300` | no |
+| <a name="input_health_check_port"></a> [health\_check\_port](#input\_health\_check\_port) | Port the connectors serve Tailscale's /healthz on, for autohealing. Only Google's health-check ranges are admitted to it. | `number` | `9002` | no |
 | <a name="input_labels"></a> [labels](#input\_labels) | Labels applied to connector resources. | `map(string)` | `{}` | no |
 | <a name="input_machine_type"></a> [machine\_type](#input\_machine\_type) | Machine type for connector VMs. | `string` | `"e2-small"` | no |
 | <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Prefix for resource names. The service account ID is "<name\_prefix>-tailscale", which must fit GCP's 30-character limit, so at most 20 characters. | `string` | n/a | yes |
 | <a name="input_network"></a> [network](#input\_network) | Name or self link of the VPC network the connectors join. It needs outbound internet access (for example Cloud NAT). | `string` | n/a | yes |
+| <a name="input_network_project_id"></a> [network\_project\_id](#input\_network\_project\_id) | Project that owns the network, for its health-check firewall rule. Null means project\_id; set it for a Shared VPC host project. | `string` | `null` | no |
 | <a name="input_project_id"></a> [project\_id](#input\_project\_id) | GCP project to run the connectors in. | `string` | n/a | yes |
 | <a name="input_region"></a> [region](#input\_region) | Region for the connector instance group. | `string` | n/a | yes |
 | <a name="input_replicas"></a> [replicas](#input\_replicas) | Number of connector VMs, each in its own zone, when zones is null. Each hosts the service; 2 or more keeps it up through updates and a VM or zone loss. | `number` | `2` | no |
