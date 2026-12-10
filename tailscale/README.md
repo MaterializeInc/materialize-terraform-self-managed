@@ -30,9 +30,14 @@ use both.
 - Permission to edit the tailnet policy. The modules never edit it. They
   output the entries to add (`policy_additions`): the connector tag, and
   auto-approval of the connectors as hosts of the service and of any routes.
+  The service module reads the policy at plan time and fails, listing the
+  entries, if any are missing, so the Terraform credentials also need policy
+  read access. Set `check_tailnet_policy = false` on the module to skip the
+  check.
 - A subnetwork for the connectors that can reach the load balancers and has
   outbound internet access, for example through Cloud NAT. The connectors have
-  no public IP and accept no inbound connections.
+  no public IP. The only inbound traffic they accept is Google's health checks
+  on port 9002, which serves Tailscale's `/healthz` and nothing else.
 
 ## Who can host the service
 
@@ -114,10 +119,9 @@ modules, such as [`gcp/examples/simple`](../gcp/examples/simple).
 
    Add `tailscale/tailscale` (`~> 0.30`) to the root's `required_providers`.
 
-3. Run `terraform plan`. The `tailscale_policy_additions` output depends only
-   on the module's inputs, so the plan already shows its value. Merge those
-   entries into the tailnet policy. The connector tag has to exist in the
-   policy before the apply.
+3. Run `terraform plan`. Until the tailnet policy has the module's entries,
+   the plan fails and its error lists them. Merge those entries into the
+   tailnet policy and plan again.
 
 4. Run `terraform apply`.
 
@@ -140,10 +144,11 @@ modules, such as [`gcp/examples/simple`](../gcp/examples/simple).
      certificate Secret. Avoid `sslmode=require`, which doesn't verify the
      server at all (see [Who can host the service](#who-can-host-the-service)).
 
-Let's Encrypt issues at most 5 certificates per name per week, and each new
-connector fetches one. See the
-[service module](modules/service) for what that means when replacing
-connectors.
+Let's Encrypt issues at most 5 certificates per name per week. Each
+connector orders one the first time it serves HTTPS and keeps it on its state
+disk, so updates and autohealing reuse the certificates the connectors already
+have. Adding connectors, by raising `replicas` or adding zones, orders new
+ones, so avoid adding more than a few in a week.
 
 ## BYOC
 
@@ -224,9 +229,10 @@ resources and changes none that Materialize manages.
    }
    ```
 
-3. Run `terraform plan`, merge the `tailscale_policy_additions` output into
-   the tailnet policy, and add a grant that lets your users reach the routed
-   addresses. Then run `terraform apply`.
+3. Run `terraform plan`. Until the tailnet policy has the module's entries,
+   the plan fails and its error lists them. Merge them into the policy, add a
+   grant that lets your users reach the routed addresses, and plan again.
+   Then run `terraform apply`.
 
 4. On each client, accept the routes. Linux clients need
    `tailscale set --accept-routes`. Other platforms accept them by default.

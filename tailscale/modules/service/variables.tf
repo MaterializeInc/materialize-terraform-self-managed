@@ -84,3 +84,9 @@ variable "custom_claim_rules" {
   type        = map(string)
   default     = {}
 }
+
+variable "check_tailnet_policy" {
+  description = "Read the tailnet policy at plan time and fail if it lacks the policy_additions entries for the tags, the service and any routes. Needs policy read access; set false to skip."
+  type        = bool
+  default     = true
+}

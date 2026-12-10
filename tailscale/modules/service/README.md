@@ -24,13 +24,20 @@ defines the connector tags and auto-approves them as hosts of the service
 (and of any routes), so replaced connectors serve without anyone approving
 them. The tailnet must also have HTTPS certificates enabled.
 
+The module reads the policy at plan time and stops before creating anything
+if those entries are missing, naming what to add. Reading the policy needs
+an API key or OAuth client with policy read access; set
+`check_tailnet_policy = false` to skip the check.
+
 Each connector fetches its own Let's Encrypt certificate for the service
 name the first time it serves HTTPS, which takes about 30 seconds, and
-keeps it across restarts. Every new connector fetches another: Let's
-Encrypt issues at most 5 certificates for the same name per week, so
-creating or replacing more connectors than that in a week (a rolling
-update replaces all of them) leaves new ones unable to serve the console
-until the limit resets. pgwire is not affected.
+keeps it with the rest of its Tailscale state. Let's Encrypt issues at
+most 5 certificates for the same name per week. The GCP connector module
+keeps that state on a disk that survives rolling updates and autohealing,
+so only new connectors order certificates. A connector module that loses
+its state on replacement would order one per connector per update, and
+after 5 in a week new connectors couldn't serve the console until the
+limit reset. pgwire is not affected.
 
 ## Usage
 
@@ -78,6 +85,7 @@ module "tailscale_service" {
 | Name | Version |
 | ---- | ------- |
 | <a name="provider_tailscale"></a> [tailscale](#provider\_tailscale) | ~> 0.30 |
+| <a name="provider_terraform"></a> [terraform](#provider\_terraform) | n/a |
 
 ## Modules
 
@@ -89,12 +97,15 @@ No modules.
 | ---- | ---- |
 | [tailscale_federated_identity.connector](https://registry.terraform.io/providers/tailscale/tailscale/latest/docs/resources/federated_identity) | resource |
 | [tailscale_service.this](https://registry.terraform.io/providers/tailscale/tailscale/latest/docs/resources/service) | resource |
+| [terraform_data.policy_check](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [tailscale_acl.current](https://registry.terraform.io/providers/tailscale/tailscale/latest/docs/data-sources/acl) | data source |
 
 ## Inputs
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_access_sources"></a> [access\_sources](#input\_access\_sources) | Tailnet sources (users, groups, tags) to grant access to the service in the policy\_additions output. Empty adds no grant. | `list(string)` | `[]` | no |
+| <a name="input_check_tailnet_policy"></a> [check\_tailnet\_policy](#input\_check\_tailnet\_policy) | Read the tailnet policy at plan time and fail if it lacks the policy\_additions entries for the tags, the service and any routes. Needs policy read access; set false to skip. | `bool` | `true` | no |
 | <a name="input_console_origin"></a> [console\_origin](#input\_console\_origin) | URL the service proxies the console to, for example https+insecure://10.0.0.10:8080. `https+insecure` skips verifying the console's certificate, which is from the cluster's self-signed issuer by default. | `string` | n/a | yes |
 | <a name="input_custom_claim_rules"></a> [custom\_claim\_rules](#input\_custom\_claim\_rules) | Extra claims the ID tokens must match, as claim name to pattern. | `map(string)` | `{}` | no |
 | <a name="input_issuer"></a> [issuer](#input\_issuer) | OIDC issuer of the connectors' cloud identity. For GCP: https://accounts.google.com. | `string` | n/a | yes |
