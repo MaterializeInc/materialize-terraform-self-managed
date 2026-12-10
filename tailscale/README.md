@@ -159,8 +159,9 @@ resources and changes none that Materialize manages.
    - The stack's project, network and subnetwork. The Materialize API returns
      them to organization admins: `GET /api/stack/<name>/outputs`, fields
      `projectId`, `networkName` and `subnetName`.
-   - The private addresses of the environment's console and SQL names. Look
-     them up with `dig +short <name>`.
+   - The private addresses of the names clients use: the environment's
+     console and SQL names, and the stack's two sign-in names (`ory.` and
+     `auth.` under the stack's domain). Look each up with `dig +short <name>`.
 
 2. Create a root that runs the connectors in the stack's network and
    advertises those addresses:
@@ -180,6 +181,8 @@ resources and changes none that Materialize manages.
      subnetwork   = "<subnetName>"
      console_ip   = "<address of the console name>"
      balancerd_ip = "<address of the SQL name>"
+     ory_ip       = "<address of the ory. name>"
+     auth_ip      = "<address of the auth. name>"
    }
 
    module "tailscale_service" {
@@ -189,7 +192,12 @@ resources and changes none that Materialize manages.
      tailnet_dns_name = "tail1234.ts.net"
      console_origin   = "https+insecure://${local.console_ip}:8080"
      sql_target       = "${local.balancerd_ip}:6875"
-     routes           = ["${local.console_ip}/32", "${local.balancerd_ip}/32"]
+     routes           = [
+       "${local.console_ip}/32",
+       "${local.balancerd_ip}/32",
+       "${local.ory_ip}/32",
+       "${local.auth_ip}/32",
+     ]
 
      issuer  = module.tailscale_connector.oidc_issuer
      subject = module.tailscale_connector.oidc_subject
@@ -228,9 +236,10 @@ resources and changes none that Materialize manages.
 
 Notes:
 
-- The routes above cover the console and SQL only. Clients also need a route
-  to anything else they use on the stack's private load balancers, such as
-  its sign-in names. Add those addresses to `routes` the same way.
+- Signing in to the console needs the routes to the `ory.` and `auth.`
+  addresses. Without them the console loads but sign-in doesn't complete.
+- Clients need a route to anything else they use on the stack's private load
+  balancers. Add those addresses to `routes` the same way.
 - With routes, the connectors use kernel networking, forward on the host, and
   source-NAT the routed traffic.
 - The Tailscale Service name also reaches the environment, but the
