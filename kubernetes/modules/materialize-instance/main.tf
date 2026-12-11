@@ -185,6 +185,15 @@ resource "kubectl_manifest" "materialize_instance" {
     }
   }
 
+  # Deletes in the foreground and blocks until the instance's pods are gone,
+  # so nothing is still writing to the backends when they are destroyed.
+  wait = true
+
+  # Must outlast balancerd's termination grace period.
+  timeouts {
+    delete = "15m"
+  }
+
   depends_on = [
     kubernetes_secret.materialize_backend,
     kubernetes_namespace.instance,
