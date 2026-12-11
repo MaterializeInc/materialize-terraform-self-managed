@@ -251,6 +251,12 @@ resource "helm_release" "ebs_csi_driver" {
   version    = var.chart_version
   namespace  = var.namespace
 
+  # Uninstall a failed install rather than leave it in place. A failed release
+  # is tainted, and its replacement is created before the old one is destroyed
+  # (create_before_destroy propagates from dependents), so a leftover release
+  # makes the next apply fail with "cannot re-use a name that is still in use".
+  atomic = true
+
   set {
     name  = "controller.serviceAccount.create"
     value = "true"
