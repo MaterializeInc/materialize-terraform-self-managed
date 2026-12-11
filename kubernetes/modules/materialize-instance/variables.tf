@@ -85,7 +85,7 @@ variable "annotations" {
 variable "environmentd_version" {
   description = "Version of environmentd to use"
   type        = string
-  default     = "v26.53.0" # META: mz version
+  default     = "v26.54.0" # META: mz version
   nullable    = false
 }
 
