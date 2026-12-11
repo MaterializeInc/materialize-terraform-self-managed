@@ -1,6 +1,6 @@
 output "namespace" {
-  description = "Namespace where Ory is deployed."
-  value       = var.namespace
+  description = "Namespace where Ory is deployed. When the module creates it, this is only known once it exists, so a Secret created in it (for var.tls_secret_name, say) is created after the namespace."
+  value       = var.create_namespace ? kubernetes_namespace.ory[0].metadata[0].name : var.namespace
 }
 
 output "hydra_external_url" {
