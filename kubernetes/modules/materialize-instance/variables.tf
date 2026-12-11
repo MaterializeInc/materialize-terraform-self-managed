@@ -286,6 +286,28 @@ variable "balancerd_extra_dns_names" {
   nullable    = false
 }
 
+variable "balancerd_external_certificate_secret_name" {
+  description = "Name of an existing Secret in the instance namespace holding the certificate balancerd presents to clients, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). Replaces the cert-manager Certificate that var.issuer_ref would otherwise request for balancerd; var.balancerd_extra_dns_names is still passed to the operator. balancerd reloads the certificate when the Secret changes. Requires an operator with MaterializeInc/materialize#41029's `secretName` support. Null uses var.issuer_ref."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.balancerd_external_certificate_secret_name != ""
+    error_message = "balancerd_external_certificate_secret_name must not be empty; use null to leave it unset."
+  }
+}
+
+variable "console_external_certificate_secret_name" {
+  description = "Name of an existing Secret in the instance namespace holding the certificate the console presents to browsers, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). Replaces the cert-manager Certificate that var.issuer_ref would otherwise request for the console. The operator rolls the console when the Secret changes. Requires an operator with MaterializeInc/materialize#41029's `secretName` support. Null uses var.issuer_ref."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.console_external_certificate_secret_name != ""
+    error_message = "console_external_certificate_secret_name must not be empty; use null to leave it unset."
+  }
+}
+
 variable "system_parameters" {
   description = "System parameters to configure for the Materialize instance. These are passed via a ConfigMap. Common parameters include max_connections, allowed_cluster_replica_sizes, max_clusters, max_sources, max_sinks. Set to null to skip creating the ConfigMap."
   type        = map(string)
