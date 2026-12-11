@@ -51,6 +51,8 @@ A typical Materialize deployment consists of:
 ├── kubernetes/             # Cloud-agnostic Kubernetes modules
 │   ├── modules/           # Cert-manager, Materialize instance, etc.
 │   └── examples/simple/   # Deployment example for existing (non-cloud-managed) clusters
+├── tailscale/              # Private access over a Tailscale tailnet (see tailscale/README.md)
+│   └── modules/           # Tailscale Service for a Materialize environment
 └── test/                   # Terratest integration tests
 ```
 
