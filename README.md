@@ -226,6 +226,29 @@ set through `polis_helm_values` at `tlsSidecar.image`.
 redirect its images through `additional_values` and its charts through
 `chart_registry`.
 
+## Private access over Tailscale
+
+The [`kubernetes/modules/tailscale-operator`](kubernetes/modules/tailscale-operator) module makes a Materialize environment reachable from a [Tailscale](https://tailscale.com) tailnet, so its load balancers can stay internal. It installs the Tailscale Kubernetes operator, which runs the proxies as pods in the cluster. No example uses it by default.
+
+It supports two ways for clients to connect:
+
+- **Service names.** The console is served over HTTPS at one tailnet name, and pgwire as TCP at another. This fits self-managed deployments.
+- **Subnet routes.** The proxies advertise private addresses, and clients use those addresses or DNS names that resolve to them. This fits environments that already have DNS names and certificates for private load balancers.
+
+Connectors can also run on VMs outside the cluster. Choose between the two like this:
+
+| | Operator (this module) | Connectors on VMs |
+| --- | --- | --- |
+| Clouds | Any cluster that allows privileged pods: EKS, AKS, GKE Standard | One module per cloud |
+| Where it runs | Pods in the Materialize cluster | VMs in the environment's network |
+| What you need access to | The cluster's Kubernetes API, to install a Helm chart | The cloud project and network, to create VMs |
+| Console certificate | One Let's Encrypt certificate per name, shared by all replicas | One per VM |
+| Replacing a failed proxy | Kubernetes restarts and reschedules the pods | Not based on health today |
+| Names | Console and pgwire have different names | Console and pgwire share one name |
+| If the cluster is down | Access is down too | The VMs stay up, but have nothing to reach |
+
+Prefer the operator unless you can't install into the cluster, the cluster doesn't allow privileged pods, or you need one name for the console and pgwire. On GKE with Dataplane V2, test pgwire and routes before relying on them. See the [module's README](kubernetes/modules/tailscale-operator/README.md#things-to-know).
+
 ## Migrating from the legacy modules
 
 The tooling for migrating from the legacy modules ([terraform-aws-materialize](https://github.com/MaterializeInc/terraform-aws-materialize), [terraform-google-materialize](https://github.com/MaterializeInc/terraform-google-materialize) and [terraform-azurerm-materialize](https://github.com/MaterializeInc/terraform-azurerm-materialize)) has been removed and is no longer supported. You can still find it under `<cloud>/examples/migration` in [earlier releases](https://github.com/MaterializeInc/materialize-terraform-self-managed/tree/v18.0.0) for reference, but we no longer maintain it.
