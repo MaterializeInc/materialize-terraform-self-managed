@@ -37,7 +37,7 @@ variable "persist_backend_url" {
 variable "operator_version" {
   description = "Version of the Materialize operator Helm chart"
   type        = string
-  default     = "v26.53.0" # META: helm-chart version
+  default     = "v26.54.0" # META: helm-chart version
 }
 
 variable "helm_chart" {
