@@ -206,9 +206,9 @@ dependencies = [
 
 [[package]]
 name = "aws-sdk-ec2"
-version = "1.288.0"
+version = "1.289.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a38137d643d86a54356b7619f0e78d5c9578ae614c77ee1b871e198d380409bf"
+checksum = "237e2b514b47ee6003fe15291b2742f5024d7700d2d3cc72ce11ffd395c8e4d2"
 dependencies = [
  "arc-swap",
  "aws-credential-types",
@@ -255,9 +255,9 @@ dependencies = [
 
 [[package]]
 name = "aws-sdk-elasticloadbalancingv2"
-version = "1.141.0"
+version = "1.142.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7d45a4db9b1974a32b376968d70ddc2ad9e445fc9168cf06c3834a43e75280c"
+checksum = "ed811436f7c223e67e0ff1061d9e5d8a97a714307a1250a533c2dd21d9d090c4"
 dependencies = [
  "arc-swap",
  "aws-credential-types",
@@ -877,9 +877,9 @@ dependencies = [
 
 [[package]]
 name = "chrono"
-version = "0.4.45"
+version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
  "js-sys",
