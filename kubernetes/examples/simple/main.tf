@@ -115,8 +115,15 @@ module "materialize_instance" {
   metadata_backend_url = var.metadata_backend_url
   persist_backend_url  = var.persist_backend_url
 
-  authenticator_kind                = "Password"
+  authenticator_kind                = var.ory_materialize_oidc ? "Oidc" : "Password"
   external_login_password_mz_system = random_password.external_login_password_mz_system.result
+
+  # Signing in through Ory; see ory.tf.
+  system_parameters = local.materialize_oidc_parameters
+  additional_trust_bundle = var.ory_materialize_oidc ? {
+    secret_key_ref = { name = local.ory_trust_bundle_secret, key = "ca.crt" }
+  } : null
+  ory_namespace = var.ory_materialize_oidc ? local.ory_namespace : null
 
   issuer_ref = {
     name = module.self_signed_cluster_issuer.issuer_name

@@ -239,6 +239,7 @@ fn build_tfvars(provider_args: &InitProvider, test_run_id: &str) -> Result<TfVar
                 ory_kratos_dsn: kind_postgres_url("kratos"),
                 ory_hydra_dsn: kind_postgres_url("hydra"),
                 ory_polis_dsn: kind_postgres_url("polis"),
+                ory_materialize_oidc: true,
             }),
         },
         InitProvider::Aws {

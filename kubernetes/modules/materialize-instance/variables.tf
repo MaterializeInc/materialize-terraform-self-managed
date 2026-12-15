@@ -308,6 +308,26 @@ variable "console_external_certificate_secret_name" {
   }
 }
 
+variable "additional_trust_bundle" {
+  description = "PEM CA certificates that environmentd and clusterd trust for outbound TLS, in addition to the CAs in their image, for example an OIDC provider or object store with a private or self-signed CA. Set exactly one of config_map_key_ref or secret_key_ref, naming a key in a ConfigMap or Secret in the instance namespace; only that key is mounted. Sets spec.additionalTrustBundle. Requires operator and instance v26.54 or later. Changes take effect when the pods restart. Null trusts only the image's CAs."
+  type = object({
+    config_map_key_ref = optional(object({
+      name = string
+      key  = string
+    }))
+    secret_key_ref = optional(object({
+      name = string
+      key  = string
+    }))
+  })
+  default = null
+
+  validation {
+    condition     = var.additional_trust_bundle == null || (var.additional_trust_bundle.config_map_key_ref == null) != (var.additional_trust_bundle.secret_key_ref == null)
+    error_message = "additional_trust_bundle must set exactly one of config_map_key_ref and secret_key_ref."
+  }
+}
+
 variable "system_parameters" {
   description = "System parameters to configure for the Materialize instance. These are passed via a ConfigMap. Common parameters include max_connections, allowed_cluster_replica_sizes, max_clusters, max_sources, max_sinks. Set to null to skip creating the ConfigMap."
   type        = map(string)

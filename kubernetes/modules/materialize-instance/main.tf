@@ -195,6 +195,16 @@ resource "kubectl_manifest" "materialize_instance" {
       # manifests are unchanged.
       var.environment_id != null ? {
         environmentId = var.environment_id
+      } : {},
+      # Only present in operator >= v26.54; omitted when unset so older CRDs
+      # don't reject the manifest.
+      var.additional_trust_bundle != null ? {
+        additionalTrustBundle = {
+          for k, ref in {
+            configMapKeyRef = var.additional_trust_bundle.config_map_key_ref
+            secretKeyRef    = var.additional_trust_bundle.secret_key_ref
+          } : k => ref if ref != null
+        }
       } : {}
     )
   })

@@ -114,3 +114,15 @@ variable "ory_polis_dsn" {
   }
 }
 
+variable "ory_materialize_oidc" {
+  description = "Sign in to Materialize through Ory: the instance uses the Oidc authenticator with Hydra as its issuer, and trusts the cluster CA that signs Hydra's certificate. The role is the token's sub claim. mz_system keeps signing in with its password. Requires enable_ory."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.ory_materialize_oidc || var.enable_ory
+    error_message = "ory_materialize_oidc requires enable_ory."
+  }
+}
+
