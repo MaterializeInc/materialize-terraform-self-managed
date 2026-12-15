@@ -69,9 +69,16 @@
  * }
  * ```
  *
- * For `sslmode=verify-full`, add the pgwire name to the `materialize-instance`
- * module's `balancerd_extra_dns_names`. If the console signs users in through
- * an identity provider, register the console URL with it as well.
+ * For `sslmode=verify-full`, balancerd's certificate has to include the
+ * pgwire name. Add it to the `materialize-instance` module's
+ * `balancerd_extra_dns_names` only if the instance's issuer is a private CA.
+ * A public ACME issuer, such as the Let's Encrypt cluster issuer, can't
+ * validate a tailnet name, so the whole certificate would fail to issue,
+ * including the names that worked before. With a public issuer, leave the
+ * certificate alone and have clients verify one of its existing names:
+ * libpq takes the certificate's name in `host` and the tailnet address in
+ * `hostaddr`. If the console signs users in through an identity provider,
+ * register the console URL with it as well.
  *
  * To advertise routes instead of, or as well as, the service names:
  *
@@ -88,6 +95,30 @@
  * ```
  *
  * Linux clients need `tailscale set --accept-routes`.
+ *
+ * ## More than one instance in a cluster
+ *
+ * The operator is one per cluster. For each further instance, call the module
+ * again with `install_operator = false` and its own `name_prefix`, since the
+ * ProxyClass, ProxyGroup and Connector are cluster-wide. Make that call depend
+ * on the one that installs the operator, so its resources are created after
+ * the operator and destroyed before it.
+ *
+ * ```hcl
+ * module "tailscale_second_instance" {
+ *   source = "github.com/MaterializeInc/materialize-terraform-self-managed//kubernetes/modules/tailscale-operator?ref=<version>"
+ *
+ *   install_operator = false
+ *   name_prefix      = "analytics"
+ *
+ *   instance_namespace   = module.analytics_instance.instance_namespace
+ *   instance_resource_id = module.analytics_instance.instance_resource_id
+ *   console_service_name = "analytics"
+ *   sql_service_name     = "analytics-sql"
+ *
+ *   depends_on = [module.tailscale_operator]
+ * }
+ * ```
  *
  * ## Things to know
  *
@@ -113,7 +144,7 @@ locals {
   proxy_group     = local.publish_console || local.publish_sql
   connector       = length(var.routes) > 0
 
-  namespace = var.create_namespace ? kubernetes_namespace.this[0].metadata[0].name : var.namespace
+  namespace = var.install_operator && var.create_namespace ? kubernetes_namespace.this[0].metadata[0].name : var.namespace
 
   proxy_class_name = var.name_prefix
   proxy_group_name = "${var.name_prefix}-ingress"
@@ -158,7 +189,7 @@ locals {
 }
 
 resource "kubernetes_namespace" "this" {
-  count = var.create_namespace ? 1 : 0
+  count = var.install_operator && var.create_namespace ? 1 : 0
 
   metadata {
     name = var.namespace
@@ -170,6 +201,8 @@ resource "kubernetes_namespace" "this" {
 }
 
 resource "helm_release" "operator" {
+  count = var.install_operator ? 1 : 0
+
   # The operator is a singleton for the cluster, so no name prefix here. The
   # release name also fixes the service account name ("operator") that
   # workload identity federation matches on.
@@ -237,6 +270,19 @@ resource "kubectl_manifest" "proxy_group" {
       proxyClass = kubectl_manifest.proxy_class[0].name
     }
   })
+
+  # The operator puts a finalizer on the ProxyGroup and clears it once it
+  # has removed the proxies' devices from the tailnet. Waiting for that keeps
+  # the operator installed until then: otherwise the destroy can uninstall
+  # the chart first, leaving this stuck in Terminating, the chart's CRDs
+  # hanging, and the devices in the tailnet. If the operator is already
+  # gone, clear the finalizer by hand and destroy again:
+  #   kubectl patch proxygroup <name> --type=merge -p '{"metadata":{"finalizers":[]}}'
+  wait = true
+
+  timeouts {
+    delete = "5m"
+  }
 }
 
 # A Service of the module's own in front of the console pods, so that the
@@ -365,6 +411,14 @@ resource "kubectl_manifest" "connector" {
       }
     }
   })
+
+  # As for the ProxyGroup: wait for the operator to remove the connectors'
+  # devices and clear its finalizer before the chart can be uninstalled.
+  wait = true
+
+  timeouts {
+    delete = "5m"
+  }
 }
 
 # The instance namespace denies ingress by default when the instance module's

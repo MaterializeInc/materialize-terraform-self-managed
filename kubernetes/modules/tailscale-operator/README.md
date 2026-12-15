@@ -68,9 +68,16 @@ output "tailscale_policy_additions" {
 }
 ```
 
-For `sslmode=verify-full`, add the pgwire name to the `materialize-instance`
-module's `balancerd_extra_dns_names`. If the console signs users in through
-an identity provider, register the console URL with it as well.
+For `sslmode=verify-full`, balancerd's certificate has to include the
+pgwire name. Add it to the `materialize-instance` module's
+`balancerd_extra_dns_names` only if the instance's issuer is a private CA.
+A public ACME issuer, such as the Let's Encrypt cluster issuer, can't
+validate a tailnet name, so the whole certificate would fail to issue,
+including the names that worked before. With a public issuer, leave the
+certificate alone and have clients verify one of its existing names:
+libpq takes the certificate's name in `host` and the tailnet address in
+`hostaddr`. If the console signs users in through an identity provider,
+register the console URL with it as well.
 
 To advertise routes instead of, or as well as, the service names:
 
@@ -87,6 +94,30 @@ module "tailscale_operator" {
 ```
 
 Linux clients need `tailscale set --accept-routes`.
+
+## More than one instance in a cluster
+
+The operator is one per cluster. For each further instance, call the module
+again with `install_operator = false` and its own `name_prefix`, since the
+ProxyClass, ProxyGroup and Connector are cluster-wide. Make that call depend
+on the one that installs the operator, so its resources are created after
+the operator and destroyed before it.
+
+```hcl
+module "tailscale_second_instance" {
+  source = "github.com/MaterializeInc/materialize-terraform-self-managed//kubernetes/modules/tailscale-operator?ref=<version>"
+
+  install_operator = false
+  name_prefix      = "analytics"
+
+  instance_namespace   = module.analytics_instance.instance_namespace
+  instance_resource_id = module.analytics_instance.instance_resource_id
+  console_service_name = "analytics"
+  sql_service_name     = "analytics-sql"
+
+  depends_on = [module.tailscale_operator]
+}
+```
 
 ## Things to know
 
@@ -148,16 +179,17 @@ No modules.
 | <a name="input_chart_version"></a> [chart\_version](#input\_chart\_version) | Version of the tailscale-operator Helm chart. The module needs 1.106 or later. | `string` | `"1.106.4"` | no |
 | <a name="input_console_backend_tls"></a> [console\_backend\_tls](#input\_console\_backend\_tls) | Whether the console pods serve TLS, which they do when the instance has an issuer. The proxies then connect to them over HTTPS without verifying the certificate. | `bool` | `true` | no |
 | <a name="input_console_service_name"></a> [console\_service\_name](#input\_console\_service\_name) | Name of the Tailscale Service for the console, without the `svc:` prefix. Clients open https://<console\_service\_name>.<tailnet>. Null to not publish the console. | `string` | `null` | no |
-| <a name="input_create_namespace"></a> [create\_namespace](#input\_create\_namespace) | Whether to create var.namespace. The proxies run privileged, so the module labels a namespace it creates with the `privileged` Pod Security level. | `bool` | `true` | no |
+| <a name="input_create_namespace"></a> [create\_namespace](#input\_create\_namespace) | Whether to create var.namespace. Ignored when install\_operator is false. The proxies run privileged, so the module labels a namespace it creates with the `privileged` Pod Security level. | `bool` | `true` | no |
 | <a name="input_create_network_policy"></a> [create\_network\_policy](#input\_create\_network\_policy) | Whether to add a NetworkPolicy in the instance namespace that lets pods in var.namespace reach the console and balancerd pods. Needed when the instance namespace denies ingress by default. | `bool` | `true` | no |
+| <a name="input_install_operator"></a> [install\_operator](#input\_install\_operator) | Whether to install the operator. The operator is one per cluster, so for a second Materialize instance in the same cluster, call the module again with this false and a different name\_prefix, and make that call depend on the one that installs the operator. | `bool` | `true` | no |
 | <a name="input_install_timeout"></a> [install\_timeout](#input\_install\_timeout) | Timeout for installing the tailscale-operator Helm chart, in seconds. | `number` | `300` | no |
 | <a name="input_instance_namespace"></a> [instance\_namespace](#input\_instance\_namespace) | Namespace of the Materialize instance. Required when console\_service\_name or sql\_service\_name is set. | `string` | `null` | no |
 | <a name="input_instance_resource_id"></a> [instance\_resource\_id](#input\_instance\_resource\_id) | The Materialize instance's resource ID (the materialize-instance module's instance\_resource\_id output), which selects its console and balancerd pods. Required when console\_service\_name or sql\_service\_name is set. | `string` | `null` | no |
-| <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Prefix for the names of the ProxyClass, ProxyGroup, Connector and Kubernetes Services the module creates. | `string` | `"materialize"` | no |
-| <a name="input_namespace"></a> [namespace](#input\_namespace) | Namespace the Tailscale operator and its proxies run in. | `string` | `"tailscale"` | no |
+| <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Prefix for the names of the ProxyClass, ProxyGroup, Connector and Kubernetes Services the module creates. The ProxyClass, ProxyGroup and Connector are cluster-wide, so each call of the module in a cluster needs its own prefix. | `string` | `"materialize"` | no |
+| <a name="input_namespace"></a> [namespace](#input\_namespace) | Namespace the Tailscale operator and its proxies run in. With install\_operator false, the namespace the existing operator runs in. | `string` | `"tailscale"` | no |
 | <a name="input_node_selector"></a> [node\_selector](#input\_node\_selector) | Node selector for the operator and the proxy pods. | `map(string)` | `{}` | no |
 | <a name="input_oauth_audience"></a> [oauth\_audience](#input\_oauth\_audience) | Audience of the federated identity, for workload identity federation. The operator then authenticates with its Kubernetes service account token and no secret is stored. Set this or oauth\_client\_secret, not both. | `string` | `null` | no |
-| <a name="input_oauth_client_id"></a> [oauth\_client\_id](#input\_oauth\_client\_id) | Client ID the operator authenticates to Tailscale with: a federated identity's (with oauth\_audience) or an OAuth client's (with oauth\_client\_secret). It needs write access to the Services, Devices Core and Auth Keys scopes, and var.operator\_tag. | `string` | n/a | yes |
+| <a name="input_oauth_client_id"></a> [oauth\_client\_id](#input\_oauth\_client\_id) | Client ID the operator authenticates to Tailscale with: a federated identity's (with oauth\_audience) or an OAuth client's (with oauth\_client\_secret). It needs write access to the Services, Devices Core and Auth Keys scopes, and var.operator\_tag. Required when install\_operator is true. | `string` | `null` | no |
 | <a name="input_oauth_client_secret"></a> [oauth\_client\_secret](#input\_oauth\_client\_secret) | Secret of the OAuth client. The chart stores it in a Kubernetes Secret, and it is in the Terraform state. Prefer oauth\_audience. Set this or oauth\_audience, not both. | `string` | `null` | no |
 | <a name="input_operator_hostname"></a> [operator\_hostname](#input\_operator\_hostname) | Tailnet hostname of the operator's own device. | `string` | `"tailscale-operator"` | no |
 | <a name="input_operator_tag"></a> [operator\_tag](#input\_operator\_tag) | Tag of the operator's device. It must be the tag on the operator's credentials, and it must own var.proxy\_tags in the tailnet policy. | `string` | `"tag:k8s-operator"` | no |

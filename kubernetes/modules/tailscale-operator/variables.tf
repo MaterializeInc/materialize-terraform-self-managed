@@ -1,12 +1,12 @@
 variable "namespace" {
-  description = "Namespace the Tailscale operator and its proxies run in."
+  description = "Namespace the Tailscale operator and its proxies run in. With install_operator false, the namespace the existing operator runs in."
   type        = string
   nullable    = false
   default     = "tailscale"
 }
 
 variable "create_namespace" {
-  description = "Whether to create var.namespace. The proxies run privileged, so the module labels a namespace it creates with the `privileged` Pod Security level."
+  description = "Whether to create var.namespace. Ignored when install_operator is false. The proxies run privileged, so the module labels a namespace it creates with the `privileged` Pod Security level."
   type        = bool
   nullable    = false
   default     = true
@@ -26,10 +26,22 @@ variable "install_timeout" {
   default     = 300
 }
 
-variable "oauth_client_id" {
-  description = "Client ID the operator authenticates to Tailscale with: a federated identity's (with oauth_audience) or an OAuth client's (with oauth_client_secret). It needs write access to the Services, Devices Core and Auth Keys scopes, and var.operator_tag."
-  type        = string
+variable "install_operator" {
+  description = "Whether to install the operator. The operator is one per cluster, so for a second Materialize instance in the same cluster, call the module again with this false and a different name_prefix, and make that call depend on the one that installs the operator."
+  type        = bool
   nullable    = false
+  default     = true
+}
+
+variable "oauth_client_id" {
+  description = "Client ID the operator authenticates to Tailscale with: a federated identity's (with oauth_audience) or an OAuth client's (with oauth_client_secret). It needs write access to the Services, Devices Core and Auth Keys scopes, and var.operator_tag. Required when install_operator is true."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = !var.install_operator || var.oauth_client_id != null
+    error_message = "oauth_client_id is required when install_operator is true."
+  }
 }
 
 variable "oauth_audience" {
@@ -45,8 +57,8 @@ variable "oauth_client_secret" {
   sensitive   = true
 
   validation {
-    condition     = (var.oauth_client_secret == null) != (var.oauth_audience == null)
-    error_message = "Set exactly one of oauth_audience and oauth_client_secret."
+    condition     = !var.install_operator || ((var.oauth_client_secret == null) != (var.oauth_audience == null))
+    error_message = "Set exactly one of oauth_audience and oauth_client_secret when install_operator is true."
   }
 }
 
@@ -82,7 +94,7 @@ variable "proxy_tags" {
 }
 
 variable "name_prefix" {
-  description = "Prefix for the names of the ProxyClass, ProxyGroup, Connector and Kubernetes Services the module creates."
+  description = "Prefix for the names of the ProxyClass, ProxyGroup, Connector and Kubernetes Services the module creates. The ProxyClass, ProxyGroup and Connector are cluster-wide, so each call of the module in a cluster needs its own prefix."
   type        = string
   nullable    = false
   default     = "materialize"
