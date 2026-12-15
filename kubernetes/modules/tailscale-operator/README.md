@@ -27,6 +27,19 @@ Nothing in this repository uses the module by default. See
 [Private access over Tailscale](../../../README.md#private-access-over-tailscale)
 for an overview.
 
+## Prerequisites
+
+- A tailnet with MagicDNS enabled, and HTTPS certificates enabled if you
+  publish the console.
+- Permission to edit the tailnet policy. The module never edits it. It
+  outputs the entries to add (`policy_additions`).
+- Credentials for the operator: a federated identity or an OAuth client.
+  See the next section.
+- Access to the cluster's Kubernetes API from where Terraform runs, with
+  the `kubernetes`, `helm` and `kubectl` providers configured for it.
+- A cluster that allows privileged pods, with outbound internet access
+  for the proxies.
+
 ## Operator credentials
 
 The operator can authenticate with
@@ -68,32 +81,116 @@ output "tailscale_policy_additions" {
 }
 ```
 
-For `sslmode=verify-full`, balancerd's certificate has to include the
-pgwire name. Add it to the `materialize-instance` module's
-`balancerd_extra_dns_names` only if the instance's issuer is a private CA.
-A public ACME issuer, such as the Let's Encrypt cluster issuer, can't
-validate a tailnet name, so the whole certificate would fail to issue,
-including the names that worked before. With a public issuer, leave the
-certificate alone and have clients verify one of its existing names:
-libpq takes the certificate's name in `host` and the tailnet address in
-`hostaddr`. If the console signs users in through an identity provider,
-register the console URL with it as well.
+## Self-managed
 
-To advertise routes instead of, or as well as, the service names:
+This adds tailnet access to a deployment built from this repository's
+modules, such as the `simple` examples.
 
-```hcl
-module "tailscale_operator" {
-  source = "github.com/MaterializeInc/materialize-terraform-self-managed//kubernetes/modules/tailscale-operator?ref=<version>"
+1. Add the module to the root that creates the Materialize instance, as
+   in the example above. The proxies reach the console and balancerd pods
+   inside the cluster, so the load balancers can stay internal and need no
+   change.
+2. Run `terraform plan` and merge the `policy_additions` output it shows
+   into the tailnet policy. Until the policy has those entries, the
+   proxies can't host the services.
+3. Run `terraform apply`.
+4. Connect from a device on the tailnet:
+   - Console: open the `console_url` output. The first request waits for
+     the certificate and can time out; retry after a minute.
+   - SQL: connect to the `sql_fqdn` output on port 6875.
 
-  oauth_client_id = "<client ID>"
-  oauth_audience  = "<audience>"
+TLS on the SQL port is end to end between the client and balancerd, so
+the client sees the instance's own certificate, not one from Tailscale.
+Use `sslmode=verify-full`; `sslmode=require` doesn't verify the server
+at all (see [Who can host the services](#who-can-host-the-services)).
+What to verify against depends on the instance's issuer:
 
-  # The private addresses of the console, SQL and sign-in names.
-  routes = ["10.0.0.10/32", "10.0.0.11/32", "10.0.0.12/32", "10.0.0.13/32"]
-}
-```
+- **A private CA.** Add the pgwire name to the `materialize-instance`
+  module's `balancerd_extra_dns_names`, and pass the CA to the client:
 
-Linux clients need `tailscale set --accept-routes`.
+  ```sh
+  psql "host=materialize-sql.tail1234.ts.net port=6875 user=<user> dbname=materialize sslmode=verify-full sslrootcert=<ca.crt>"
+  ```
+
+- **A public ACME issuer**, such as the Let's Encrypt cluster issuer. It
+  can't validate a tailnet name, and adding one would make the whole
+  certificate fail to issue. Leave the certificate alone and have clients
+  verify one of its existing names: libpq takes that name in `host` and
+  the tailnet address in `hostaddr`.
+
+If the console signs users in through an identity provider, register the
+console URL with it as well.
+
+## BYOC
+
+In a BYOC stack that uses private access, Materialize provides DNS names
+for the environment's private load balancers, with publicly trusted
+certificates. Those names resolve to private addresses, so clients only
+need a route to them. You run the operator in the stack's cluster from a
+Terraform root of your own. It adds its own resources and changes none
+that Materialize manages.
+
+1. Collect the private addresses of the names clients use: the
+   environment's console and SQL names, and the stack's two sign-in names
+   (`ory.` and `auth.` under the stack's domain). Look each up with
+   `dig +short <name>`.
+2. Make sure Terraform can reach the cluster's Kubernetes API. The stack's
+   API server allowlist has to include the address Terraform runs from.
+3. Call the module with those addresses as routes:
+
+   ```hcl
+   module "tailscale_operator" {
+     source = "github.com/MaterializeInc/materialize-terraform-self-managed//kubernetes/modules/tailscale-operator?ref=<version>"
+
+     oauth_client_id = "<client ID>"
+     oauth_audience  = "<audience>"
+
+     routes = [
+       "<address of the console name>/32",
+       "<address of the SQL name>/32",
+       "<address of the ory. name>/32",
+       "<address of the auth. name>/32",
+     ]
+
+     # Adds a grant for these users, groups or tags to policy_additions.
+     access_sources = ["group:data"]
+   }
+
+   output "tailscale_policy_additions" {
+     value = module.tailscale_operator.policy_additions
+   }
+   ```
+
+4. Run `terraform plan`, merge the `policy_additions` output into the
+   tailnet policy, and run `terraform apply`.
+5. On each client, accept the routes. Linux clients need
+   `tailscale set --accept-routes`. Other platforms accept them by
+   default.
+6. Connect with the names Materialize provides, as you would from inside
+   the network. Their certificates match, so `sslmode=verify-full` works.
+
+Signing in to the console needs the routes to the `ory.` and `auth.`
+addresses. Without them the console loads but sign-in doesn't complete.
+Add any other private address clients use to `routes` the same way.
+
+Routes work outside BYOC too, for any environment whose names resolve to
+private addresses. They can be combined with the service names.
+
+## Who can host the services
+
+The tailnet policy auto-approves devices with the proxy tag as hosts of
+the services and of any routes, and the operator creates those devices
+for whatever the cluster asks of it. So the people who can stand in for
+Materialize on the tailnet are the ones who can:
+
+- create or change an Ingress or Service that uses the `tailscale` class
+  in the cluster, or the ProxyGroup and Connector themselves,
+- get a token for the operator's Kubernetes service account, which is the
+  identity Tailscale trusts.
+
+In practice that is anyone with admin-level access to the cluster. Keep
+that group small, and have SQL clients verify the server's certificate,
+so that a host that isn't Materialize can't collect passwords.
 
 ## More than one instance in a cluster
 
