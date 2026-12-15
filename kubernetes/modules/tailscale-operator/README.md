@@ -25,7 +25,7 @@ HTTPS certificates for the console.
 
 Nothing in this repository uses the module by default. See
 [Private access over Tailscale](../../../README.md#private-access-over-tailscale)
-for how it compares with running connectors on VMs.
+for an overview.
 
 ## Operator credentials
 

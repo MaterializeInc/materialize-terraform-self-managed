@@ -235,19 +235,14 @@ It supports two ways for clients to connect:
 - **Service names.** The console is served over HTTPS at one tailnet name, and pgwire as TCP at another. This fits self-managed deployments.
 - **Subnet routes.** The proxies advertise private addresses, and clients use those addresses or DNS names that resolve to them. This fits environments that already have DNS names and certificates for private load balancers.
 
-Connectors can also run on VMs outside the cluster. Choose between the two like this:
+A few things to know before choosing it:
 
-| | Operator (this module) | Connectors on VMs |
-| --- | --- | --- |
-| Clouds | Any cluster that allows privileged pods: EKS, AKS, GKE Standard | One module per cloud |
-| Where it runs | Pods in the Materialize cluster | VMs in the environment's network |
-| What you need access to | The cluster's Kubernetes API, to install a Helm chart | The cloud project and network, to create VMs |
-| Console certificate | One Let's Encrypt certificate per name, shared by all replicas | One per VM |
-| Replacing a failed proxy | Kubernetes restarts and reschedules the pods | Not based on health today |
-| Names | Console and pgwire have different names | Console and pgwire share one name |
-| If the cluster is down | Access is down too | The VMs stay up, but have nothing to reach |
+- **Where it runs.** The proxies are pods in the Materialize cluster, so the cluster must allow privileged pods (EKS, AKS and GKE Standard do), and access is down when the cluster is.
+- **What you need access to.** The cluster's Kubernetes API, to install a Helm chart.
+- **Names.** The console and pgwire have different names.
+- **Certificates.** The console gets one Let's Encrypt certificate per name, shared by all replicas.
 
-Prefer the operator unless you can't install into the cluster, the cluster doesn't allow privileged pods, or you need one name for the console and pgwire. On GKE with Dataplane V2, test pgwire and routes before relying on them. See the [module's README](kubernetes/modules/tailscale-operator/README.md#things-to-know).
+On GKE with Dataplane V2, test pgwire and routes before relying on them. See the [module's README](kubernetes/modules/tailscale-operator/README.md#things-to-know).
 
 ## Migrating from the legacy modules
 
