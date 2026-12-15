@@ -102,12 +102,16 @@ pub enum TfVars {
 
 /// Turns on the kubernetes example's Ory stack, backed by the databases
 /// test/kind/backends.yaml creates.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KindOryTfVars {
     pub enable_ory: bool,
     pub ory_kratos_dsn: String,
     pub ory_hydra_dsn: String,
     pub ory_polis_dsn: String,
+    /// Signs in to Materialize through Ory. False for runs initialized
+    /// before it was added.
+    #[serde(default)]
+    pub ory_materialize_oidc: bool,
 }
 
 impl TfVars {
@@ -186,6 +190,18 @@ pub struct OryOutput {
     pub oauth2_client_secret_name: String,
     /// Keyed by component: hydra, kratos, ui and, when deployed, polis.
     pub services: HashMap<String, OryService>,
+    /// What Materialize checks in Ory's tokens; `None` when it keeps
+    /// password authentication.
+    #[serde(default)]
+    pub materialize_oidc: Option<MaterializeOidcOutput>,
+}
+
+/// The audience Materialize accepts in Ory's tokens, and the claim it takes
+/// the role from.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct MaterializeOidcOutput {
+    pub audience: Vec<String>,
+    pub authentication_claim: String,
 }
 
 /// An Ory Service on port 443 and the hostname its certificate is issued for.
@@ -266,19 +282,20 @@ mod tests {
 
     #[test]
     fn kind_ory_tfvars_round_trip() {
-        let ory = KindOryTfVars {
+        let expected = KindOryTfVars {
             enable_ory: true,
             ory_kratos_dsn: "k".into(),
             ory_hydra_dsn: "h".into(),
             ory_polis_dsn: "p".into(),
+            ory_materialize_oidc: true,
         };
-        let json = serde_json::to_value(kind_tfvars(Some(ory))).unwrap();
+        let json = serde_json::to_value(kind_tfvars(Some(expected.clone()))).unwrap();
         assert_eq!(json["enable_ory"], true);
         assert_eq!(json["ory_hydra_dsn"], "h");
         let TfVars::Kind { ory, .. } = serde_json::from_value(json).unwrap() else {
             panic!("not kind");
         };
-        assert!(ory.is_some());
+        assert_eq!(ory, Some(expected));
 
         // --skip-ory, and runs initialized before Ory was added.
         let json = serde_json::to_value(kind_tfvars(None)).unwrap();
@@ -287,5 +304,67 @@ mod tests {
             panic!("not kind");
         };
         assert!(ory.is_none());
+    }
+
+    #[test]
+    fn kind_ory_tfvars_without_materialize_oidc() {
+        // A run initialized before ory_materialize_oidc was added.
+        let tfvars = r#"{
+            "cloud_provider": "kind",
+            "name_prefix": "t",
+            "license_key": "k",
+            "kubeconfig_path": "./kubeconfig",
+            "metadata_backend_url": "m",
+            "persist_backend_url": "p",
+            "enable_ory": true,
+            "ory_kratos_dsn": "k",
+            "ory_hydra_dsn": "h",
+            "ory_polis_dsn": "p"
+        }"#;
+        let TfVars::Kind { ory, .. } = serde_json::from_str(tfvars).unwrap() else {
+            panic!("not kind");
+        };
+        assert_eq!(
+            ory,
+            Some(KindOryTfVars {
+                enable_ory: true,
+                ory_kratos_dsn: "k".into(),
+                ory_hydra_dsn: "h".into(),
+                ory_polis_dsn: "p".into(),
+                ory_materialize_oidc: false,
+            })
+        );
+    }
+
+    #[test]
+    fn ory_output_materialize_oidc() {
+        let output = r#"{
+            "namespace": "ory",
+            "issuer": "https://hydra-public-lb.ory.svc.cluster.local",
+            "oauth2_client_secret_name": "materialize-oauth2-client",
+            "services": {},
+            "materialize_oidc": {
+                "audience": ["materialize"],
+                "authentication_claim": "sub"
+            }
+        }"#;
+        let ory: OryOutput = serde_json::from_str(output).unwrap();
+        assert_eq!(
+            ory.materialize_oidc,
+            Some(MaterializeOidcOutput {
+                audience: vec!["materialize".into()],
+                authentication_claim: "sub".into(),
+            })
+        );
+
+        let output = r#"{
+            "namespace": "ory",
+            "issuer": "https://hydra-public-lb.ory.svc.cluster.local",
+            "oauth2_client_secret_name": "materialize-oauth2-client",
+            "services": {},
+            "materialize_oidc": null
+        }"#;
+        let ory: OryOutput = serde_json::from_str(output).unwrap();
+        assert_eq!(ory.materialize_oidc, None);
     }
 }

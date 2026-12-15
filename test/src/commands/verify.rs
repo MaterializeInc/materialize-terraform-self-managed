@@ -8,7 +8,7 @@ use tokio::process::Command;
 use crate::helpers::{
     ci_log_group, kubectl, read_tfvars, retry, run_cmd, run_cmd_output, write_lifecycle,
 };
-use crate::types::{CloudProvider, OryOutput, TerraformOutputs, TfVars};
+use crate::types::{CloudProvider, MaterializeOidcOutput, OryOutput, TerraformOutputs, TfVars};
 
 /// Runs verification commands against an applied test environment.
 pub async fn phase_verify(dir: &Path) -> Result<()> {
@@ -80,6 +80,24 @@ pub async fn phase_verify(dir: &Path) -> Result<()> {
             if let Err(e) = verify_ory(dir, &kubeconfig, ory).await {
                 dump_ory_diagnostics(&kubeconfig, &ory.namespace).await;
                 return Err(e);
+            }
+
+            if let Some(oidc) = &ory.materialize_oidc {
+                println!("\nVerifying a SQL login to Materialize with an Ory token...");
+                let result = verify_oidc_sql_login(
+                    &dir.join(ORY_CA_FILE),
+                    &kubeconfig,
+                    instance_namespace,
+                    &outputs,
+                    ory,
+                    oidc,
+                )
+                .await;
+                if let Err(e) = result {
+                    dump_materialize_diagnostics(&kubeconfig, instance_namespace, instance_name)
+                        .await;
+                    return Err(e);
+                }
             }
         }
 
@@ -552,7 +570,7 @@ async fn verify_sql_connection_via_port_forward(
         },
         || async {
             with_port_forward(kubeconfig, namespace, service, 6875, |port| {
-                sql_select_1("127.0.0.1", port, password)
+                sql_select_1("127.0.0.1", port, "mz_system", password)
             })
             .await
         },
@@ -644,7 +662,7 @@ async fn verify_sql_connection(endpoint: &str, outputs: &TerraformOutputs) -> Re
                 INTERVAL.as_secs()
             );
         },
-        || sql_select_1(endpoint, 6875, password),
+        || sql_select_1(endpoint, 6875, "mz_system", password),
     )
     .await
     .context("Failed to connect to Materialize via SQL after all retries")?;
@@ -654,7 +672,7 @@ async fn verify_sql_connection(endpoint: &str, outputs: &TerraformOutputs) -> Re
 }
 
 /// A single `SELECT 1` against Materialize via psql.
-async fn sql_select_1(host: &str, port: u16, password: &str) -> Result<String> {
+async fn sql_select_1(host: &str, port: u16, user: &str, password: &str) -> Result<String> {
     run_cmd_output(
         Command::new("psql")
             .args([
@@ -663,7 +681,7 @@ async fn sql_select_1(host: &str, port: u16, password: &str) -> Result<String> {
                 "-p",
                 &port.to_string(),
                 "-U",
-                "mz_system",
+                user,
                 "-d",
                 "materialize",
                 "-c",
@@ -679,6 +697,9 @@ async fn sql_select_1(host: &str, port: u16, password: &str) -> Result<String> {
 /// cert-manager writes the issuing CA into every certificate Secret as
 /// `ca.crt`, and all the Ory certificates come from the same issuer.
 const ORY_CA_SECRET: &str = "hydra-tls";
+
+/// Where verify_ory saves that CA, in the run directory.
+const ORY_CA_FILE: &str = "ory-ca.crt";
 
 /// Hydra's admin API Service, named by the Hydra chart. Plain HTTP.
 const HYDRA_ADMIN_SERVICE: &str = "hydra-admin";
@@ -721,7 +742,7 @@ async fn verify_ory(dir: &Path, kubeconfig: &Path, ory: &OryOutput) -> Result<()
     .context("Ory deployments did not become Available within timeout")?;
     println!("  [ok] all deployments are Available");
 
-    let ca = dir.join("ory-ca.crt");
+    let ca = dir.join(ORY_CA_FILE);
     let ca_pem = run_cmd_output(kubectl(kubeconfig).args([
         "get",
         "secret",
@@ -783,7 +804,9 @@ async fn verify_ory(dir: &Path, kubeconfig: &Path, ory: &OryOutput) -> Result<()
     // Throwaway client_credentials clients from the admin API. The
     // selfservice UI's token hook gives machine tokens only to clients the
     // operator marked as managed, so the unmarked one proves the hook runs.
-    let managed = create_hydra_client(kubeconfig, ns, true).await?;
+    let managed = create_hydra_client(kubeconfig, ns, true, &[])
+        .await?
+        .basic_auth();
     let token_args = ["-u", &managed, "-d", "grant_type=client_credentials"];
     let token: TokenResponse = retry(MAX_ATTEMPTS, INTERVAL, on_retry, || {
         with_port_forward(kubeconfig, ns, &hydra.name, 443, |port| {
@@ -797,7 +820,9 @@ async fn verify_ory(dir: &Path, kubeconfig: &Path, ory: &OryOutput) -> Result<()
     }
     println!("  [ok] Hydra issued a client_credentials token to a managed client");
 
-    let unmanaged = create_hydra_client(kubeconfig, ns, false).await?;
+    let unmanaged = create_hydra_client(kubeconfig, ns, false, &[])
+        .await?
+        .basic_auth();
     let token_args = ["-u", &unmanaged, "-d", "grant_type=client_credentials"];
     let status = retry(MAX_ATTEMPTS, INTERVAL, on_retry, || {
         with_port_forward(kubeconfig, ns, &hydra.name, 443, |port| {
@@ -825,6 +850,79 @@ async fn verify_ory(dir: &Path, kubeconfig: &Path, ory: &OryOutput) -> Result<()
         println!("  [ok] {component} is healthy");
     }
 
+    Ok(())
+}
+
+/// Signs in to Materialize over SQL with a token from Hydra. This checks that
+/// environmentd trusts Hydra's certificate, fetches Hydra's keys and accepts
+/// its tokens. The token comes from a `client_credentials` client, so its
+/// `sub`, and the role, is the client's ID.
+async fn verify_oidc_sql_login(
+    ca: &Path,
+    kubeconfig: &Path,
+    instance_namespace: &str,
+    outputs: &TerraformOutputs,
+    ory: &OryOutput,
+    oidc: &MaterializeOidcOutput,
+) -> Result<()> {
+    if oidc.authentication_claim != "sub" {
+        bail!(
+            "a client_credentials token's role claim is sub, but Materialize takes it from {}",
+            oidc.authentication_claim
+        );
+    }
+    let ns = ory.namespace.as_str();
+    let hydra = ory.service("hydra")?;
+    let client = create_hydra_client(kubeconfig, ns, true, &oidc.audience).await?;
+
+    let auth = client.basic_auth();
+    let audience = format!("audience={}", oidc.audience.join(" "));
+    let token_args = [
+        "-u",
+        &auth,
+        "-d",
+        "grant_type=client_credentials",
+        "--data-urlencode",
+        &audience,
+    ];
+    let token: TokenResponse = retry(
+        10,
+        std::time::Duration::from_secs(6),
+        |attempt, err| println!("  Attempt {attempt}/10: {err:#}, retrying in 6s..."),
+        || {
+            with_port_forward(kubeconfig, ns, &hydra.name, 443, |port| {
+                curl_json(ca, &hydra.host, port, "/oauth2/token", &token_args)
+            })
+        },
+    )
+    .await
+    .context("Hydra did not issue a token for Materialize's audience")?;
+    println!(
+        "  [ok] Hydra issued a token for audience {}",
+        oidc.audience.join(" ")
+    );
+
+    let service = outputs
+        .balancerd_service_name
+        .as_ref()
+        .map(|o| o.value.as_str())
+        .context("Missing terraform output: balancerd_service_name")?;
+    let output = retry(
+        20,
+        std::time::Duration::from_secs(15),
+        |attempt, err| println!("  Attempt {attempt}/20: {err:#}, retrying in 15s..."),
+        || {
+            with_port_forward(kubeconfig, instance_namespace, service, 6875, |port| {
+                sql_select_1("127.0.0.1", port, &client.client_id, &token.access_token)
+            })
+        },
+    )
+    .await
+    .context("Materialize did not accept a Hydra token over SQL")?;
+    println!(
+        "  [ok] signed in as {} with a Hydra token: {output}",
+        client.client_id
+    );
     Ok(())
 }
 
@@ -868,10 +966,16 @@ async fn curl_status(ca: &Path, host: &str, port: u16, path: &str, extra: &[&str
         .with_context(|| format!("curl printed no HTTP status: {code:?}"))
 }
 
-/// Creates a `client_credentials` client through Hydra's admin API and
-/// returns `client_id:client_secret`. `managed` sets the metadata marker the
-/// selfservice UI's token hook trusts, as an operator's client would have.
-async fn create_hydra_client(kubeconfig: &Path, ns: &str, managed: bool) -> Result<String> {
+/// Creates a `client_credentials` client through Hydra's admin API.
+/// `managed` sets the metadata marker the selfservice UI's token hook trusts,
+/// as an operator's client would have. `audience` is what the client may ask
+/// its tokens to be issued for.
+async fn create_hydra_client(
+    kubeconfig: &Path,
+    ns: &str,
+    managed: bool,
+    audience: &[String],
+) -> Result<HydraClient> {
     let body = serde_json::to_string(&NewHydraClient {
         client_name: if managed {
             "kind-ci-managed"
@@ -879,6 +983,7 @@ async fn create_hydra_client(kubeconfig: &Path, ns: &str, managed: bool) -> Resu
             "kind-ci-unmanaged"
         },
         grant_types: &["client_credentials"],
+        audience,
         metadata: HydraClientMetadata {
             materialize_managed: managed,
         },
@@ -916,7 +1021,7 @@ async fn create_hydra_client(kubeconfig: &Path, ns: &str, managed: bool) -> Resu
     )
     .await
     .context("Failed to create a Hydra OAuth2 client")?;
-    Ok(format!("{}:{}", client.client_id, client.client_secret))
+    Ok(client)
 }
 
 /// The part of Hydra's OpenID discovery document the test checks.
@@ -935,6 +1040,7 @@ struct TokenResponse {
 struct NewHydraClient<'a> {
     client_name: &'a str,
     grant_types: &'a [&'a str],
+    audience: &'a [String],
     metadata: HydraClientMetadata,
 }
 
@@ -948,6 +1054,13 @@ struct HydraClientMetadata {
 struct HydraClient {
     client_id: String,
     client_secret: String,
+}
+
+impl HydraClient {
+    /// `client_id:client_secret`, for curl's `-u`.
+    fn basic_auth(&self) -> String {
+        format!("{}:{}", self.client_id, self.client_secret)
+    }
 }
 
 async fn curl_json<T: DeserializeOwned>(
