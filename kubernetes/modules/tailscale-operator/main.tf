@@ -418,6 +418,9 @@ resource "kubernetes_ingress_v1" "console" {
     namespace = var.instance_namespace
     annotations = {
       "tailscale.com/proxy-group" = kubectl_manifest.proxy_group[0].name
+      # Without this the operator tags the Tailscale Service with its own
+      # default proxy tags, which are those of the call that installed it.
+      "tailscale.com/tags" = join(",", var.proxy_tags)
     }
   }
 
@@ -463,6 +466,9 @@ resource "kubernetes_service_v1" "sql" {
     annotations = {
       "tailscale.com/proxy-group" = kubectl_manifest.proxy_group[0].name
       "tailscale.com/hostname"    = var.sql_service_name
+      # As for the console: the operator's default tags are those of the call
+      # that installed it.
+      "tailscale.com/tags" = join(",", var.proxy_tags)
     }
   }
 
