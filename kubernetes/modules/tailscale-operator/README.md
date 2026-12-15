@@ -223,9 +223,10 @@ module "tailscale_second_instance" {
 - Tailscale documents that with Cilium replacing kube-proxy, pgwire and
   routes to Service addresses need Cilium's socket load balancer limited to
   the host namespace (`socketLB.hostNamespaceOnly`). The console is not
-  affected. Whether GKE Dataplane V2, where that setting can't be changed,
-  is affected is not established. Test pgwire and routes before relying on
-  them there.
+  affected. Whether managed Cilium data planes are affected is not
+  established: GKE Dataplane V2, and AKS with the Cilium data plane, which
+  this repository's AKS module uses by default. Test pgwire and routes
+  before relying on them there.
 - Each new console name costs one Let's Encrypt certificate, which the
   replicas share. The first connection waits for it and can time out.
 - The console and pgwire have different names, because the operator makes

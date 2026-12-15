@@ -242,7 +242,7 @@ A few things to know before choosing it:
 - **Names.** The console and pgwire have different names.
 - **Certificates.** The console gets one Let's Encrypt certificate per name, shared by all replicas.
 
-On GKE with Dataplane V2, test pgwire and routes before relying on them. See the [module's README](kubernetes/modules/tailscale-operator/README.md#things-to-know).
+On GKE with Dataplane V2, or AKS with the Cilium data plane, test pgwire and routes before relying on them. See the [module's README](kubernetes/modules/tailscale-operator/README.md#things-to-know).
 
 ## Migrating from the legacy modules
 
