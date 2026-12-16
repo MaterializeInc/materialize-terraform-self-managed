@@ -56,6 +56,10 @@ pub async fn phase_init(provider_args: &InitProvider) -> Result<PathBuf> {
             inject_dev_overrides(&dest, &overrides).await?;
         }
 
+        if provider == CloudProvider::Azure {
+            set_azure_grafana_database_sku(&dest).await?;
+        }
+
         println!("\nBuilding terraform.tfvars.json...");
         let tfvars = build_tfvars(provider_args, &test_run_id)?;
         let tfvars_path = dest.join("terraform.tfvars.json");
@@ -467,6 +471,48 @@ fn var_ref(name: &str) -> hcl_edit::expr::Expression {
     .into()
 }
 
+/// SKU for the Grafana database in the Azure test. Azure often has no capacity
+/// for the module's default burstable SKU in the test region, so CI uses the
+/// same general purpose SKU as the Materialize database.
+const AZURE_CI_GRAFANA_DATABASE_SKU: &str = "GP_Standard_D2ds_v5";
+
+/// Sets `sku_name` in the `grafana_database` object of the monitoring module
+/// in the copied Azure `main.tf`.
+async fn set_azure_grafana_database_sku(dest: &Path) -> Result<()> {
+    let main_tf_path = dest.join("main.tf");
+    let content = tokio::fs::read_to_string(&main_tf_path)
+        .await
+        .context("Failed to read main.tf")?;
+    let rewritten = with_grafana_database_sku(&content, AZURE_CI_GRAFANA_DATABASE_SKU)?;
+    tokio::fs::write(&main_tf_path, rewritten).await?;
+    println!("  Set grafana_database.sku_name to {AZURE_CI_GRAFANA_DATABASE_SKU} in main.tf");
+    Ok(())
+}
+
+fn with_grafana_database_sku(content: &str, sku: &str) -> Result<String> {
+    use hcl_edit::Decorate;
+    use hcl_edit::expr::{Expression, ObjectKey, ObjectValue, ObjectValueTerminator};
+
+    let mut body: hcl_edit::structure::Body = content.parse().context("Failed to parse main.tf")?;
+    let module = find_module_mut(&mut body, "monitoring")?;
+    let mut attr = module
+        .body
+        .get_attribute_mut("grafana_database")
+        .context("monitoring module in main.tf has no grafana_database")?;
+    let object = attr
+        .value_mut()
+        .as_object_mut()
+        .context("grafana_database in main.tf is not an object")?;
+
+    let mut key = ObjectKey::from(hcl_edit::Ident::new("sku_name"));
+    key.decor_mut().set_prefix("    ");
+    let mut value = ObjectValue::new(Expression::from(sku));
+    value.set_terminator(ObjectValueTerminator::Newline);
+    object.insert(key, value);
+
+    Ok(body.to_string())
+}
+
 /// The two load-balancer acknowledgements only exist as variables in the
 /// cloud roots; kind has no load balancers, so they are omitted from its
 /// tfvars entirely (terraform warns about unused tfvars values).
@@ -547,4 +593,39 @@ async fn mount_userns_sysfs(test_run_id: &str) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sets_grafana_database_sku_in_azure_example() {
+        let content = std::fs::read_to_string(
+            project_root()
+                .unwrap()
+                .join("azure/examples/simple/main.tf"),
+        )
+        .unwrap();
+        let rewritten = with_grafana_database_sku(&content, "GP_Standard_D2ds_v5").unwrap();
+
+        let body: hcl_edit::structure::Body = rewritten.parse().unwrap();
+        let module = body
+            .get_blocks("module")
+            .find(|b| b.has_labels(&["monitoring"]))
+            .unwrap();
+        let object = module
+            .body
+            .get_attribute("grafana_database")
+            .unwrap()
+            .value
+            .as_object()
+            .unwrap();
+        let sku = object
+            .get(&hcl_edit::expr::ObjectKey::from(hcl_edit::Ident::new(
+                "sku_name",
+            )))
+            .unwrap();
+        assert_eq!(sku.expr().as_str(), Some("GP_Standard_D2ds_v5"));
+    }
 }
