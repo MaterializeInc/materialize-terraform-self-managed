@@ -1,4 +1,4 @@
-# IAP TCP forwarding for Materialize
+# IAP tunnel for Materialize
 
 Lets named Google principals reach a Materialize instance's private load
 balancers from outside the VPC network through
@@ -8,34 +8,7 @@ console works too, with the limits listed under [Console](#console).
 
 The module adds a network path and nothing else. It reuses the instance's
 internal load balancers, their DNS names and the certificates balancerd and
-the console already serve. It creates:
-
-- an IAP tunnel destination group that holds the balancerd address and,
-  optionally, the console address,
-- a `roles/iap.tunnelResourceAccessor` grant on that group for each entry
-  in `members`, optionally under an IAM condition,
-- optionally, a firewall rule that admits IAP's range, `35.235.240.0/20`,
-  to the ports on the nodes.
-
-Nothing in this repository uses the module by default.
-
-## Load balancers as tunnel targets
-
-The addresses are those of internal passthrough Network Load Balancers,
-which is what GKE creates for the instance's `LoadBalancer` Services.
-Google's [TCP forwarding overview](https://cloud.google.com/iap/docs/tcp-forwarding-overview)
-says the feature "doesn't support load-balanced targets". That page
-describes tunnels to VM instances. Tunnels to an
-[IP address or hostname](https://cloud.google.com/iap/docs/tcp-by-host),
-which is what this module sets up, do reach these load balancers: a
-tunnel through a destination group connected to balancerd's SQL and HTTP
-ports on a GKE internal load balancer, by address and by DNS name. That
-was a manual test with gcloud in a project with only the IAP API enabled,
-not an apply of this module.
-
-Google's pricing page lists proxying resources outside Google Cloud as a
-paid Chrome Enterprise Premium feature. The test above needed no such
-subscription, but check Google's current terms before a wide rollout.
+the console already serve. Nothing in this repository uses it by default.
 
 ## Usage
 
@@ -68,7 +41,19 @@ output "iap_tunnel_commands" {
 }
 ```
 
-The project needs the IAP API, `iap.googleapis.com`.
+This creates:
+
+- an IAP tunnel destination group that holds the balancerd address and,
+  optionally, the console address,
+- a `roles/iap.tunnelResourceAccessor` grant on that group for each entry
+  in `members`, optionally under an IAM condition (`access_condition`),
+- optionally, a firewall rule that admits IAP's range to the ports on the
+  nodes.
+
+Before applying:
+
+- Enable the IAP API, `iap.googleapis.com`, in the project.
+- [Admit IAP's range](#admit-iaps-range) to the load balancers.
 
 An address can be an IPv4 address instead of a name, for example
 `module.load_balancers.balancerd_load_balancer_ip`. IAP resolves a name
@@ -76,15 +61,15 @@ inside the VPC network, not on the client, so the name has to resolve there
 to the load balancer's private address. IAP does not tunnel to public
 addresses.
 
-## Admitting IAP's range
+## Admit IAP's range
 
-Tunnelled connections arrive from `35.235.240.0/20`. Two things have to let
-that range in, and which input you set depends on how the load balancers
-were made.
+Tunnelled connections arrive from `35.235.240.0/20`. What has to let that
+range in depends on how the load balancers were made.
 
-With this repository's `load_balancers` module, add the range to
+**With this repository's `load_balancers` module**, add the range to
 `ingress_cidr_blocks`, or to both `console_ingress_cidr_blocks` and
-`balancerd_ingress_cidr_blocks` if you set those:
+`balancerd_ingress_cidr_blocks` if you set those, and set
+`create_firewall_rule = false` here:
 
 ```hcl
 module "load_balancers" {
@@ -94,26 +79,28 @@ module "load_balancers" {
 }
 ```
 
-This is required, not optional. That module puts the same list in each
-Service's `loadBalancerSourceRanges`, which the nodes enforce themselves,
-so a firewall rule alone would admit the packets to the node only for the
-node to drop them. The module's own firewall rules use the same list, so
-once the range is in it they admit IAP too. Set `create_firewall_rule =
-false` here.
+That module uses the list for its own firewall rules and for each Service's
+`loadBalancerSourceRanges`, which the nodes enforce themselves. A firewall
+rule alone would let the packets reach the node, and the node would drop
+them.
 
-With load balancers made another way, leave `create_firewall_rule` on and
-pass `node_service_account_email`. The rule admits the range to `sql_port`,
-`http_port` and `console_port` on the nodes. If the Services set
+**With load balancers made another way**, leave `create_firewall_rule` on
+and pass `node_service_account_email`. The rule admits the range to
+`sql_port`, `http_port` and `console_port` on the nodes. If the Services set
 `loadBalancerSourceRanges`, add the range there as well.
 
 A NetworkPolicy in the instance namespace that limits ingress by address
 must admit the range too. The policies the Materialize operator creates
 through this repository's `operator` module allow any address.
 
-## Connecting with psql
+## Connect
 
-Each user needs the gcloud CLI, signed in as one of `members`. Open the
-tunnel with the `sql` entry of the `tunnel_commands` output and leave it
+Each user needs the gcloud CLI, signed in as one of `members`. The
+`tunnel_commands` output has a ready-made command for each port.
+
+### psql
+
+Open the tunnel with the `sql` entry of `tunnel_commands` and leave it
 running:
 
 ```sh
@@ -125,24 +112,27 @@ gcloud compute start-iap-tunnel sql.mz.example.com 6875 \
   --project=my-project
 ```
 
-The tunnel carries bytes. TLS still runs end to end between the client and
-balancerd, and balancerd's certificate is for its own hostname, not for
-`localhost`. So connecting to `localhost` with `sslmode=verify-full` fails,
-and it should. Do not lower `sslmode` to get past this. Give libpq the real
-hostname to verify and the local address to connect to:
+Then give libpq the real hostname to verify and the local address to
+connect to:
 
 ```sh
 psql "host=sql.mz.example.com hostaddr=127.0.0.1 port=6875 user=<user> dbname=materialize sslmode=verify-full sslrootcert=system"
 ```
 
-`host` is the name checked against the certificate, and it must be one of
-the names in it (see the `materialize-instance` module's
-`balancerd_extra_dns_names`). `hostaddr` is where the connection goes.
-`sslrootcert=system` (libpq 16 and later) trusts the operating system's
-certificate store, which suits a publicly trusted certificate. For a
-private CA, pass its certificate file there.
+The tunnel carries bytes, so TLS still runs end to end between the client
+and balancerd, and balancerd's certificate is for its own hostname, not for
+`localhost`. Connecting to `localhost` with `sslmode=verify-full` fails, as
+it should. Do not lower `sslmode` to get past this.
 
-## Other drivers and BI tools
+- `host` is the name checked against the certificate. It must be one of the
+  names in it (see the `materialize-instance` module's
+  `balancerd_extra_dns_names`).
+- `hostaddr` is where the connection goes.
+- `sslrootcert=system` (libpq 16 and later) trusts the operating system's
+  certificate store, which suits a publicly trusted certificate. For a
+  private CA, pass its certificate file instead.
+
+### Other drivers and BI tools
 
 Most drivers have no equivalent of `hostaddr`. For those, make the real
 hostname resolve to the tunnel on the client machine, by adding a line to
@@ -156,22 +146,15 @@ Then connect to `sql.mz.example.com` on the local port with full
 verification, as if there were no tunnel. The entry shadows the real name
 on that machine, so remove it to connect directly again.
 
-This suits a person at a workstation. It is a poor fit for a hosted BI
-tool or any service that cannot run gcloud next to itself, and for heavy
-traffic: Google states that TCP forwarding is not intended for bulk data
-transfer, may rate-limit it, and disconnects a session after an hour of
-inactivity. Give services a network path of their own.
-
 The `http` entry of `tunnel_commands` reaches balancerd's HTTP API the same
 way, for example with `curl --connect-to` or the hosts entry above.
 
-## Console
+### Console
 
-The console is supported with more friction. Open the tunnel from the
-`console` entry of `tunnel_commands`, add a hosts entry for the console's
-hostname as above, and browse to that hostname on the local port, for
-example `https://console.mz.example.com:8080`. Browsing to `localhost`
-fails certificate verification when the console serves TLS.
+Open the tunnel from the `console` entry of `tunnel_commands`, add a hosts
+entry for the console's hostname as above, and browse to that hostname on
+the local port, for example `https://console.mz.example.com:8080`. Browsing
+to `localhost` fails certificate verification when the console serves TLS.
 
 - One tunnel is enough. The browser calls the Materialize HTTP API on the
   console's own origin, and the console pod forwards those calls to
@@ -186,30 +169,25 @@ fails certificate verification when the console serves TLS.
 - The hostname and port the console shows for SQL connections are the real
   ones, not the tunnel's.
 
-## Requirements
+## Limits
 
-| Name | Version |
-| ---- | ------- |
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.10 |
-| <a name="requirement_google"></a> [google](#requirement\_google) | >= 8.0, < 9 |
-
-## Providers
-
-| Name | Version |
-| ---- | ------- |
-| <a name="provider_google"></a> [google](#provider\_google) | >= 8.0, < 9 |
-
-## Modules
-
-No modules.
-
-## Resources
-
-| Name | Type |
-| ---- | ---- |
-| [google_compute_firewall.iap_tunnel](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_firewall) | resource |
-| [google_iap_tunnel_dest_group.this](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/iap_tunnel_dest_group) | resource |
-| [google_iap_tunnel_dest_group_iam_member.accessors](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/iap_tunnel_dest_group_iam_member) | resource |
+- **Who it suits.** A person at a workstation. It is a poor fit for a hosted
+  BI tool or any service that cannot run gcloud next to itself. Give those a
+  network path of their own.
+- **Traffic.** Google states that TCP forwarding is not intended for bulk
+  data transfer and may rate-limit it. A session disconnects after an hour
+  of inactivity.
+- **Load balancers as targets.** Google's
+  [TCP forwarding overview](https://cloud.google.com/iap/docs/tcp-forwarding-overview)
+  says the feature "doesn't support load-balanced targets". That page
+  describes tunnels to VM instances. Tunnels to an
+  [IP address or hostname](https://cloud.google.com/iap/docs/tcp-by-host),
+  which is what this module sets up, reached balancerd on a GKE internal
+  load balancer in our testing, by address and by DNS name.
+- **Pricing.** Google's pricing page lists proxying resources outside
+  Google Cloud as a paid Chrome Enterprise Premium feature. Our testing
+  inside Google Cloud needed no such subscription, but check Google's
+  current terms before a wide rollout.
 
 ## Inputs
 
