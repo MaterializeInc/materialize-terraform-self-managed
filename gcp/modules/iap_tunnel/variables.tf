@@ -10,10 +10,21 @@ variable "prefix" {
   nullable    = false
 
   validation {
-    # The destination group is named <prefix>-materialize, and IAP takes only
-    # lowercase letters and dashes there.
-    condition     = can(regex("^[a-z]([-a-z]*[a-z])?$", var.prefix))
-    error_message = "prefix must contain only lowercase letters and dashes, and start and end with a letter, because IAP destination group names take nothing else."
+    # The firewall rule is named <prefix>-iap-tunnel-ingress-rule, which has to
+    # fit GCP's 63-character limit for resource names.
+    condition     = can(regex("^[a-z]([-a-z0-9]{0,37}[a-z0-9])?$", var.prefix))
+    error_message = "prefix must be at most 39 lowercase letters, digits and dashes, start with a letter and not end with a dash."
+  }
+}
+
+variable "dest_group_name" {
+  description = "Name of the IAP destination group. Clients pass it to `gcloud compute start-iap-tunnel`. Defaults to `<prefix>-materialize`. IAP allows only 4 to 63 lowercase letters and dashes, so set this if the prefix has digits."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = can(regex("^[a-z][-a-z]{2,61}[a-z]$", coalesce(var.dest_group_name, "${var.prefix}-materialize")))
+    error_message = "The destination group name (dest_group_name, or <prefix>-materialize by default) must be 4 to 63 lowercase letters and dashes, starting and ending with a letter. IAP allows no other characters. If prefix has digits, set dest_group_name."
   }
 }
 

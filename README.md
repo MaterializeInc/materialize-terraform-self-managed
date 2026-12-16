@@ -228,15 +228,7 @@ redirect its images through `additional_values` and its charts through
 
 ## Private access through Google IAP
 
-The [`gcp/modules/iap_tunnel`](gcp/modules/iap_tunnel) module lets named Google principals reach a Materialize environment on GCP through [Identity-Aware Proxy TCP forwarding](https://cloud.google.com/iap/docs/tcp-by-host), so its load balancers can stay internal. There is no VPN to run and nothing to install in the cluster. No example uses it by default.
-
-It adds a network path and nothing else. Clients keep using the environment's existing DNS names and the certificates balancerd and the console already serve.
-
-- **What it creates.** An IAP destination group holding the load balancers' addresses, a grant on that group for each principal, and optionally a firewall rule for IAP's range.
-- **How clients connect.** Each user runs `gcloud compute start-iap-tunnel` and points their client at the local port. The module outputs the commands.
-- **What it suits.** People running SQL clients from a workstation. The console works with more setup. It is a poor fit for hosted tools and heavy traffic, since Google does not intend these tunnels for bulk data transfer.
-
-The load balancers must admit IAP's range, `35.235.240.0/20`. See the [module's README](gcp/modules/iap_tunnel/README.md#admitting-iaps-range).
+The [`gcp/modules/iap_tunnel`](gcp/modules/iap_tunnel) module lets named Google principals reach a Materialize environment on GCP through [Identity-Aware Proxy TCP forwarding](https://cloud.google.com/iap/docs/tcp-by-host), so its load balancers can stay internal. No example uses it by default. Its [README](gcp/modules/iap_tunnel/README.md) covers setup and connecting.
 
 ## Migrating from the legacy modules
 

@@ -233,7 +233,7 @@ locals {
 resource "google_iap_tunnel_dest_group" "this" {
   project    = var.project_id
   region     = var.region
-  group_name = "${var.prefix}-materialize"
+  group_name = coalesce(var.dest_group_name, "${var.prefix}-materialize")
   cidrs      = local.cidrs
   fqdns      = local.fqdns
 }
