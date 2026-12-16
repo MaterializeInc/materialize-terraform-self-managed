@@ -226,6 +226,10 @@ set through `polis_helm_values` at `tlsSidecar.image`.
 redirect its images through `additional_values` and its charts through
 `chart_registry`.
 
+## Private access through Google IAP
+
+The [`gcp/modules/iap_tunnel`](gcp/modules/iap_tunnel) module lets named Google principals reach a Materialize environment on GCP through [Identity-Aware Proxy TCP forwarding](https://cloud.google.com/iap/docs/tcp-by-host), so its load balancers can stay internal. No example uses it by default. Its [README](gcp/modules/iap_tunnel/README.md) covers setup and connecting.
+
 ## Migrating from the legacy modules
 
 The tooling for migrating from the legacy modules ([terraform-aws-materialize](https://github.com/MaterializeInc/terraform-aws-materialize), [terraform-google-materialize](https://github.com/MaterializeInc/terraform-google-materialize) and [terraform-azurerm-materialize](https://github.com/MaterializeInc/terraform-azurerm-materialize)) has been removed and is no longer supported. You can still find it under `<cloud>/examples/migration` in [earlier releases](https://github.com/MaterializeInc/materialize-terraform-self-managed/tree/v18.0.0) for reference, but we no longer maintain it.
