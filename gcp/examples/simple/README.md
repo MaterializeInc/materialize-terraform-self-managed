@@ -57,6 +57,7 @@ gcloud services enable compute.googleapis.com                 # VPC, subnets, Cl
 gcloud services enable container.googleapis.com               # GKE cluster and node pools
 gcloud services enable iam.googleapis.com                     # Service accounts and Workload Identity
 gcloud services enable iamcredentials.googleapis.com          # Short-lived credentials for Workload Identity
+gcloud services enable iap.googleapis.com                     # IAP TCP forwarding, only for gcp/modules/iap_tunnel
 gcloud services enable pubsub.googleapis.com                  # GKE upgrade notifications (enabled by default)
 gcloud services enable servicenetworking.googleapis.com       # Private services access for Cloud SQL
 gcloud services enable serviceusage.googleapis.com            # Required in order to enable any of the above

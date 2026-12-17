@@ -28,6 +28,7 @@ apis=(
   container.googleapis.com            # GKE cluster and node pools
   iam.googleapis.com                  # Service accounts and Workload Identity
   iamcredentials.googleapis.com       # Short-lived credentials for Workload Identity
+  iap.googleapis.com                  # IAP TCP forwarding, only for gcp/modules/iap_tunnel
   pubsub.googleapis.com               # GKE upgrade notifications (on by default)
   servicenetworking.googleapis.com    # Private services access for Cloud SQL
   serviceusage.googleapis.com         # Required in order to enable any of the above
