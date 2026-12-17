@@ -354,6 +354,8 @@ resource "kubernetes_network_policy_v1" "allow_api_server_egress" {
       }
     }
   }
+
+  depends_on = [kubernetes_namespace.instance]
 }
 
 # Egress from this namespace to the Ory namespace, for OIDC discovery and the
