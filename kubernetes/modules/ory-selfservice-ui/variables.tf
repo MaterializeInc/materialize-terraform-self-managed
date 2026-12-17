@@ -261,7 +261,7 @@ variable "token_hook_api_key" {
   sensitive   = true
 
   validation {
-    condition     = var.token_hook_api_key == null || length(coalesce(var.token_hook_api_key, "")) >= 32
+    condition     = var.token_hook_api_key == null ? true : length(var.token_hook_api_key) >= 32
     error_message = "token_hook_api_key must be at least 32 characters."
   }
 }
