@@ -785,9 +785,9 @@ variable "grafana_load_balancer" {
     Grafana builds share links, alert notification links, and OAuth redirect URIs from
     `root_url`, and the chart warns while it is unset.
 
-    `ip` pre-allocates the address instead of letting GCP pick one. Supplying it is what makes
-    `grafana_url` known at plan time — without it the module has to read the Service back after
-    apply, which is why a fresh apply can still report the in-cluster name. Reserve it with
+    `ip` supplies a reserved address, which takes precedence over the Service address.
+    It can come from a resource created in the same apply. Without it, a fresh apply can
+    still report the in-cluster name while the address is being assigned. Reserve it with
     `google_compute_address`: `INTERNAL` in the load balancer's subnetwork for an internal one,
     `EXTERNAL` and regional otherwise.
 
