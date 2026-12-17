@@ -287,7 +287,7 @@ variable "balancerd_extra_dns_names" {
 }
 
 variable "balancerd_external_certificate_secret_name" {
-  description = "Name of an existing Secret in the instance namespace holding the certificate balancerd presents to clients, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). Replaces the cert-manager Certificate that var.issuer_ref would otherwise request for balancerd; var.balancerd_extra_dns_names is still passed to the operator. balancerd reloads the certificate when the Secret changes. Requires an operator with MaterializeInc/materialize#41029's `secretName` support. Null uses var.issuer_ref."
+  description = "Name of an existing Secret in the instance namespace holding the certificate balancerd presents to clients, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). Replaces the cert-manager Certificate that var.issuer_ref would otherwise request for balancerd; var.balancerd_extra_dns_names is still passed to the operator. balancerd reloads the certificate when the Secret changes. Requires Materialize operator v26.56 or newer. Null uses var.issuer_ref."
   type        = string
   default     = null
 
@@ -298,7 +298,7 @@ variable "balancerd_external_certificate_secret_name" {
 }
 
 variable "console_external_certificate_secret_name" {
-  description = "Name of an existing Secret in the instance namespace holding the certificate the console presents to browsers, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). Replaces the cert-manager Certificate that var.issuer_ref would otherwise request for the console. The operator rolls the console when the Secret changes. Requires an operator with MaterializeInc/materialize#41029's `secretName` support. Null uses var.issuer_ref."
+  description = "Name of an existing Secret in the instance namespace holding the certificate the console presents to browsers, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). Replaces the cert-manager Certificate that var.issuer_ref would otherwise request for the console. The operator rolls the console when the Secret changes. Requires Materialize operator v26.56 or newer. Null uses var.issuer_ref."
   type        = string
   default     = null
 
