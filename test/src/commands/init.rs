@@ -56,10 +56,6 @@ pub async fn phase_init(provider_args: &InitProvider) -> Result<PathBuf> {
             inject_dev_overrides(&dest, &overrides).await?;
         }
 
-        if provider == CloudProvider::Azure {
-            set_azure_grafana_database_sku(&dest).await?;
-        }
-
         println!("\nBuilding terraform.tfvars.json...");
         let tfvars = build_tfvars(provider_args, &test_run_id)?;
         let tfvars_path = dest.join("terraform.tfvars.json");
@@ -118,8 +114,7 @@ pub async fn phase_init(provider_args: &InitProvider) -> Result<PathBuf> {
     .await
 }
 
-/// Copies .tf files from the example directory to the test run directory,
-/// rewriting relative module source paths to account for the new location.
+/// Copies example files and applies the same test overrides on init and sync.
 pub(crate) async fn copy_example_files(
     src: &Path,
     dest: &Path,
@@ -151,7 +146,7 @@ pub(crate) async fn copy_example_files(
 
         if file_type.is_file() {
             let content = tokio::fs::read_to_string(entry.path()).await?;
-            let rewritten = rewrite_module_sources(&content, provider)?;
+            let rewritten = rewrite_example_file(&name_str, &content, provider)?;
             let dest_file = dest.join(&name);
             tokio::fs::write(&dest_file, rewritten).await?;
             println!("  Copied {}", name_str);
@@ -160,9 +155,7 @@ pub(crate) async fn copy_example_files(
     Ok(())
 }
 
-/// Rewrites module source paths from the example directory layout to the
-/// test/runs/{id}/ layout.
-fn rewrite_module_sources(content: &str, provider: CloudProvider) -> Result<String> {
+fn rewrite_example_file(name: &str, content: &str, provider: CloudProvider) -> Result<String> {
     use hcl_edit::expr::Expression;
 
     let provider_dir = provider.dir_name();
@@ -184,6 +177,10 @@ fn rewrite_module_sources(content: &str, provider: CloudProvider) -> Result<Stri
                 *attr.value_mut() = Expression::from(new_val);
             }
         }
+    }
+
+    if provider == CloudProvider::Azure && name == "main.tf" {
+        set_azure_grafana_database_sku(&mut body)?;
     }
 
     Ok(body.to_string())
@@ -476,25 +473,11 @@ fn var_ref(name: &str) -> hcl_edit::expr::Expression {
 /// same general purpose SKU as the Materialize database.
 const AZURE_CI_GRAFANA_DATABASE_SKU: &str = "GP_Standard_D2ds_v5";
 
-/// Sets `sku_name` in the `grafana_database` object of the monitoring module
-/// in the copied Azure `main.tf`.
-async fn set_azure_grafana_database_sku(dest: &Path) -> Result<()> {
-    let main_tf_path = dest.join("main.tf");
-    let content = tokio::fs::read_to_string(&main_tf_path)
-        .await
-        .context("Failed to read main.tf")?;
-    let rewritten = with_grafana_database_sku(&content, AZURE_CI_GRAFANA_DATABASE_SKU)?;
-    tokio::fs::write(&main_tf_path, rewritten).await?;
-    println!("  Set grafana_database.sku_name to {AZURE_CI_GRAFANA_DATABASE_SKU} in main.tf");
-    Ok(())
-}
-
-fn with_grafana_database_sku(content: &str, sku: &str) -> Result<String> {
+fn set_azure_grafana_database_sku(body: &mut hcl_edit::structure::Body) -> Result<()> {
     use hcl_edit::Decorate;
     use hcl_edit::expr::{Expression, ObjectKey, ObjectValue, ObjectValueTerminator};
 
-    let mut body: hcl_edit::structure::Body = content.parse().context("Failed to parse main.tf")?;
-    let module = find_module_mut(&mut body, "monitoring")?;
+    let module = find_module_mut(body, "monitoring")?;
     let mut attr = module
         .body
         .get_attribute_mut("grafana_database")
@@ -506,11 +489,11 @@ fn with_grafana_database_sku(content: &str, sku: &str) -> Result<String> {
 
     let mut key = ObjectKey::from(hcl_edit::Ident::new("sku_name"));
     key.decor_mut().set_prefix("    ");
-    let mut value = ObjectValue::new(Expression::from(sku));
+    let mut value = ObjectValue::new(Expression::from(AZURE_CI_GRAFANA_DATABASE_SKU));
     value.set_terminator(ObjectValueTerminator::Newline);
     object.insert(key, value);
 
-    Ok(body.to_string())
+    Ok(())
 }
 
 /// The two load-balancer acknowledgements only exist as variables in the
@@ -599,17 +582,21 @@ async fn mount_userns_sysfs(test_run_id: &str) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn sets_grafana_database_sku_in_azure_example() {
-        let content = std::fs::read_to_string(
-            project_root()
-                .unwrap()
-                .join("azure/examples/simple/main.tf"),
-        )
-        .unwrap();
-        let rewritten = with_grafana_database_sku(&content, "GP_Standard_D2ds_v5").unwrap();
+    #[tokio::test]
+    async fn copying_azure_example_preserves_grafana_sku_on_sync() -> Result<()> {
+        let provider = CloudProvider::Azure;
+        let src = example_dir(provider)?;
+        let dest = std::env::temp_dir().join(generate_test_run_id());
+        std::fs::create_dir(&dest)?;
 
-        let body: hcl_edit::structure::Body = rewritten.parse().unwrap();
+        copy_example_files(&src, &dest, provider).await?;
+        let initial = std::fs::read_to_string(dest.join("main.tf"))?;
+        copy_example_files(&src, &dest, provider).await?;
+        let synced = std::fs::read_to_string(dest.join("main.tf"))?;
+        std::fs::remove_dir_all(&dest)?;
+
+        assert_eq!(initial, synced);
+        let body: hcl_edit::structure::Body = synced.parse()?;
         let module = body
             .get_blocks("module")
             .find(|b| b.has_labels(&["monitoring"]))
@@ -625,7 +612,8 @@ mod tests {
             .get(&hcl_edit::expr::ObjectKey::from(hcl_edit::Ident::new(
                 "sku_name",
             )))
-            .unwrap();
+            .context("missing grafana_database.sku_name after sync")?;
         assert_eq!(sku.expr().as_str(), Some("GP_Standard_D2ds_v5"));
+        Ok(())
     }
 }
