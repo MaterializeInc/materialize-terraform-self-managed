@@ -14,6 +14,44 @@ locals {
   ]...)
 }
 
+# The certificates balancerd and the console present to clients: from an
+# existing Secret when one is named, or from cert-manager via var.issuer_ref.
+#
+# With internal_issuer_ref set, var.issuer_ref is assumed to be a public ACME
+# issuer, which can't sign single-label cluster service names, so
+# "balancerd"/"console" are left out of the SANs and only the extras are used.
+# The spec is dropped when that leaves no SANs, since cert-manager rejects
+# Certificates without any.
+#
+# The operator rejects a spec with both secretName and issuerRef, so a named
+# Secret drops issuerRef. Extra DNS names still go to the operator, which
+# passes balancerd's to the console. Each spec is built as one merge, since
+# Terraform can't choose between objects of different shapes.
+locals {
+  external_certificate_specs = {
+    for name, cert in {
+      balancerd = {
+        secret_name     = var.balancerd_external_certificate_secret_name
+        extra_dns_names = var.balancerd_extra_dns_names
+      }
+      console = {
+        secret_name     = var.console_external_certificate_secret_name
+        extra_dns_names = var.console_extra_dns_names
+      }
+      } : name => (
+      cert.secret_name == null &&
+      (var.issuer_ref == null || (var.internal_issuer_ref != null && length(cert.extra_dns_names) == 0))
+      ) ? null : merge(
+      cert.secret_name != null ? { secretName = cert.secret_name } : {},
+      cert.secret_name != null && length(cert.extra_dns_names) > 0 ? { dnsNames = cert.extra_dns_names } : {},
+      cert.secret_name == null ? {
+        dnsNames = var.internal_issuer_ref != null ? cert.extra_dns_names : concat([name], cert.extra_dns_names)
+      } : {},
+      cert.secret_name == null ? { issuerRef = var.issuer_ref } : {},
+    )
+  }
+}
+
 # Create a namespace for this Materialize instance
 resource "kubernetes_namespace" "instance" {
   count = var.create_namespace ? 1 : 0
@@ -124,24 +162,8 @@ resource "kubectl_manifest" "materialize_instance" {
           }
         }
 
-        # internal_issuer_ref split: public ACME issuers can't sign single-label
-        # cluster service names, so strip "balancerd"/"console" from the SAN list
-        # and rely on the extras. Drop the spec when there are no extras, since
-        # cert-manager rejects Certificates with no SANs.
-        balancerdExternalCertificateSpec = (
-          var.issuer_ref == null ||
-          (var.internal_issuer_ref != null && length(var.balancerd_extra_dns_names) == 0)
-          ) ? null : {
-          dnsNames  = var.internal_issuer_ref != null ? var.balancerd_extra_dns_names : concat(["balancerd"], var.balancerd_extra_dns_names)
-          issuerRef = var.issuer_ref
-        }
-        consoleExternalCertificateSpec = (
-          var.issuer_ref == null ||
-          (var.internal_issuer_ref != null && length(var.console_extra_dns_names) == 0)
-          ) ? null : {
-          dnsNames  = var.internal_issuer_ref != null ? var.console_extra_dns_names : concat(["console"], var.console_extra_dns_names)
-          issuerRef = var.issuer_ref
-        }
+        balancerdExternalCertificateSpec = local.external_certificate_specs["balancerd"]
+        consoleExternalCertificateSpec   = local.external_certificate_specs["console"]
         # Internal certs use cluster.local SANs which public ACME issuers reject,
         # so a separate internal_issuer_ref can be passed (typically a self-signed
         # cluster issuer). Falls back to issuer_ref when not set.
@@ -173,6 +195,16 @@ resource "kubectl_manifest" "materialize_instance" {
       # manifests are unchanged.
       var.environment_id != null ? {
         environmentId = var.environment_id
+      } : {},
+      # Only present in operator >= v26.54; omitted when unset so older CRDs
+      # don't reject the manifest.
+      var.additional_trust_bundle != null ? {
+        additionalTrustBundle = {
+          for k, ref in {
+            configMapKeyRef = var.additional_trust_bundle.config_map_key_ref
+            secretKeyRef    = var.additional_trust_bundle.secret_key_ref
+          } : k => ref if ref != null
+        }
       } : {}
     )
   })
@@ -183,6 +215,15 @@ resource "kubectl_manifest" "materialize_instance" {
       value      = ".*"
       value_type = "regex"
     }
+  }
+
+  # Deletes in the foreground and blocks until the instance's pods are gone,
+  # so nothing is still writing to the backends when they are destroyed.
+  wait = true
+
+  # Must outlast balancerd's termination grace period.
+  timeouts {
+    delete = "15m"
   }
 
   depends_on = [
@@ -313,6 +354,8 @@ resource "kubernetes_network_policy_v1" "allow_api_server_egress" {
       }
     }
   }
+
+  depends_on = [kubernetes_namespace.instance]
 }
 
 # Egress from this namespace to the Ory namespace, for OIDC discovery and the

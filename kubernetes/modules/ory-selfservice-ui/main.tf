@@ -31,6 +31,8 @@ locals {
   cookie_secret      = var.cookie_secret != null ? var.cookie_secret : random_password.cookie_secret[0].result
   csrf_cookie_secret = var.csrf_cookie_secret != null ? var.csrf_cookie_secret : random_password.csrf_cookie_secret[0].result
 
+  kratos_browser_url = try(coalesce(var.kratos_browser_url, var.kratos_public_url), null)
+
   token_hook_api_key = (
     !var.token_hook_enabled ? null :
     var.token_hook_api_key != null ? var.token_hook_api_key : random_password.token_hook_api_key[0].result
@@ -218,10 +220,10 @@ resource "kubernetes_deployment" "ui" {
           }
 
           dynamic "env" {
-            for_each = coalesce(var.kratos_browser_url, var.kratos_public_url, "") != "" ? [1] : []
+            for_each = local.kratos_browser_url != null ? [1] : []
             content {
               name  = "KRATOS_BROWSER_URL"
-              value = coalesce(var.kratos_browser_url, var.kratos_public_url)
+              value = local.kratos_browser_url
             }
           }
 

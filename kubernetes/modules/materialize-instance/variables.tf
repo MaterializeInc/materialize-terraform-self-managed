@@ -85,7 +85,7 @@ variable "annotations" {
 variable "environmentd_version" {
   description = "Version of environmentd to use"
   type        = string
-  default     = "v26.53.0" # META: mz version
+  default     = "v26.54.0" # META: mz version
   nullable    = false
 }
 
@@ -284,6 +284,48 @@ variable "balancerd_extra_dns_names" {
   type        = list(string)
   default     = []
   nullable    = false
+}
+
+variable "balancerd_external_certificate_secret_name" {
+  description = "Name of an existing Secret in the instance namespace holding the certificate balancerd presents to clients, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). Replaces the cert-manager Certificate that var.issuer_ref would otherwise request for balancerd; var.balancerd_extra_dns_names is still passed to the operator. balancerd reloads the certificate when the Secret changes. Requires an operator with MaterializeInc/materialize#41029's `secretName` support. Null uses var.issuer_ref."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.balancerd_external_certificate_secret_name != ""
+    error_message = "balancerd_external_certificate_secret_name must not be empty; use null to leave it unset."
+  }
+}
+
+variable "console_external_certificate_secret_name" {
+  description = "Name of an existing Secret in the instance namespace holding the certificate the console presents to browsers, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). Replaces the cert-manager Certificate that var.issuer_ref would otherwise request for the console. The operator rolls the console when the Secret changes. Requires an operator with MaterializeInc/materialize#41029's `secretName` support. Null uses var.issuer_ref."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.console_external_certificate_secret_name != ""
+    error_message = "console_external_certificate_secret_name must not be empty; use null to leave it unset."
+  }
+}
+
+variable "additional_trust_bundle" {
+  description = "PEM CA certificates that environmentd and clusterd trust for outbound TLS, in addition to the CAs in their image, for example an OIDC provider or object store with a private or self-signed CA. Set exactly one of config_map_key_ref or secret_key_ref, naming a key in a ConfigMap or Secret in the instance namespace; only that key is mounted. Sets spec.additionalTrustBundle. Requires operator and instance v26.54 or later. Changes take effect when the pods restart. Null trusts only the image's CAs."
+  type = object({
+    config_map_key_ref = optional(object({
+      name = string
+      key  = string
+    }))
+    secret_key_ref = optional(object({
+      name = string
+      key  = string
+    }))
+  })
+  default = null
+
+  validation {
+    condition     = var.additional_trust_bundle == null || (var.additional_trust_bundle.config_map_key_ref == null) != (var.additional_trust_bundle.secret_key_ref == null)
+    error_message = "additional_trust_bundle must set exactly one of config_map_key_ref and secret_key_ref."
+  }
 }
 
 variable "system_parameters" {

@@ -92,13 +92,10 @@ variable "k8s_apiserver_authorized_networks" {
   nullable    = true
 
   validation {
-    condition = (
-      var.k8s_apiserver_authorized_networks == null ||
-      alltrue([
-        for cidr in var.k8s_apiserver_authorized_networks :
-        can(cidrhost(cidr, 0))
-      ])
-    )
+    condition = alltrue([
+      for cidr in coalesce(var.k8s_apiserver_authorized_networks, []) :
+      can(cidrhost(cidr, 0))
+    ])
     error_message = "All k8s_apiserver_authorized_networks must be valid CIDR blocks (e.g., '203.0.113.0/24')."
   }
 }

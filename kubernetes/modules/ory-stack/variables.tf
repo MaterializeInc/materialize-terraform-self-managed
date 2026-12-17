@@ -122,7 +122,7 @@ variable "oel_image_tag" {
   description = "Tag for the OEL Kratos and Hydra images."
   type        = string
   # renovate: datasource=docker depName=ory-artifacts/ory-enterprise/hydra-oel registryUrl=https://ory.registry.cloud.materialize.com
-  default  = "26.4.29"
+  default  = "26.4.31"
   nullable = false
 }
 
@@ -159,12 +159,23 @@ variable "selfservice_ui_image_repository" {
 # TLS -------------------------------------------------------------------------
 
 variable "cert_issuer_ref" {
-  description = "cert-manager issuer reference used for the browser-facing TLS certificates. Object with 'name' and 'kind' (e.g. {name = '...', kind = 'ClusterIssuer'})."
+  description = "cert-manager issuer reference used for the browser-facing TLS certificates. Object with 'name' and 'kind' (e.g. {name = '...', kind = 'ClusterIssuer'}). Null when var.tls_secret_name supplies the certificate instead; set exactly one of the two."
   type = object({
     name = string
     kind = string
   })
-  nullable = false
+  default = null
+}
+
+variable "tls_secret_name" {
+  description = "Name of an existing Secret in var.namespace holding the certificate every browser-facing service presents, as `tls.crt` and `tls.key` (a `kubernetes.io/tls` Secret). It must cover each hostname in use (single_domain_fqdn or hydra_fqdn and kratos_fqdn, ui_fqdn, polis_fqdn), for example a wildcard. Replaces the cert-manager Certificates that var.cert_issuer_ref would otherwise request, and needs var.cert_issuer_signs_cluster_local to be false. The Secret must exist before the Ory releases install, or they wait out their install timeout. When the module creates the namespace, create the Secret in the namespace output and pass its name from that resource (for example kubernetes_secret_v1.ory_tls.metadata[0].name), so it is created after the namespace and before the releases. The module does not restart anything when the Secret changes. Null uses var.cert_issuer_ref."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.tls_secret_name != ""
+    error_message = "tls_secret_name must not be empty; use null to leave it unset."
+  }
 }
 
 variable "cert_issuer_signs_cluster_local" {
@@ -509,7 +520,7 @@ variable "polis_oel_image_tag" {
   description = "Tag for the Polis OEL image. Polis releases independently of Kratos/Hydra, so it has its own tag knob."
   type        = string
   # renovate: datasource=docker depName=ory-artifacts/ory-enterprise-polis/polis-oel registryUrl=https://ory.registry.cloud.materialize.com
-  default  = "26.4.29"
+  default  = "26.4.31"
   nullable = false
 }
 
@@ -517,7 +528,7 @@ variable "polis_chart_version" {
   description = "Polis Helm chart version pulled from the OEL registry."
   type        = string
   # renovate: datasource=docker depName=ory-artifacts/helm-oel-polis/polis-oel registryUrl=https://ory.registry.cloud.materialize.com
-  default  = "0.0.68"
+  default  = "0.0.70"
   nullable = false
 }
 

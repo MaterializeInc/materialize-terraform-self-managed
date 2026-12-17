@@ -2,7 +2,8 @@
 # turned on with enable_ory. Its Services are ClusterIP and its hostnames are
 # those Services' in-cluster names, so it is reachable only from inside the
 # cluster; put your own ingress or load balancer in front to sign in from a
-# browser. Materialize keeps password authentication in this example.
+# browser. Materialize keeps password authentication unless
+# ory_materialize_oidc is set.
 
 locals {
   ory_namespace = "ory"
@@ -14,6 +15,52 @@ locals {
     ui     = "ory-selfservice-ui-lb.${local.ory_namespace}.svc.cluster.local"
     polis  = "polis-public-lb.${local.ory_namespace}.svc.cluster.local"
   }
+
+  # The audience Materialize accepts in Ory's tokens, and the claim it takes
+  # the role from.
+  ory_oidc_audience = ["materialize"]
+  ory_oidc_claim    = "sub"
+
+  # Holds the cluster CA, which signs Hydra's certificate, for Materialize to
+  # trust when it fetches Hydra's keys.
+  ory_trust_bundle_secret = "ory-trust-bundle"
+
+  # Hydra's issuer, as module.ory's hydra_external_url gives it. Built here
+  # because the Ory module already takes inputs from the instance.
+  ory_hydra_issuer = "https://${local.ory_hosts.hydra}"
+
+  materialize_oidc_parameters = var.ory_materialize_oidc ? {
+    oidc_issuer               = local.ory_hydra_issuer
+    oidc_audience             = jsonencode(local.ory_oidc_audience)
+    oidc_authentication_claim = local.ory_oidc_claim
+  } : {}
+}
+
+# cert-manager writes the issuing CA into every certificate Secret as ca.crt,
+# and keeps it current when the CA rotates. Only that key is mounted into
+# Materialize's pods, not this certificate's own key.
+resource "kubectl_manifest" "ory_trust_bundle" {
+  count = var.ory_materialize_oidc ? 1 : 0
+
+  yaml_body = jsonencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = local.ory_trust_bundle_secret
+      namespace = module.materialize_instance.instance_namespace
+    }
+    spec = {
+      commonName = local.ory_trust_bundle_secret
+      secretName = local.ory_trust_bundle_secret
+      issuerRef = {
+        name = module.self_signed_cluster_issuer.issuer_name
+        kind = "ClusterIssuer"
+      }
+    }
+  })
+
+  # The instance module creates the namespace.
+  depends_on = [module.materialize_instance]
 }
 
 module "ory" {
@@ -46,6 +93,7 @@ module "ory" {
   cert_issuer_signs_cluster_local = true
 
   # Registers the OAuth2 client the Materialize console would sign in with.
+  oauth2_client_audience   = local.ory_oidc_audience
   materialize_namespace    = module.materialize_instance.instance_namespace
   materialize_console_fqdn = "mz${module.materialize_instance.instance_resource_id}-console.${module.materialize_instance.instance_namespace}.svc.cluster.local"
 

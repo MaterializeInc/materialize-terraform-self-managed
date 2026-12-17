@@ -30,7 +30,7 @@ variable "image_tag" {
   description = "Docker image tag for the selfservice UI. Tracks ory-selfservice releases; pin it (rather than following a floating tag) so upgrades are deliberate, and mirror the same tag for air-gapped installs."
   type        = string
   # renovate: datasource=docker depName=materialize/ory-selfservice versioning=regex:^v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$
-  default  = "v0.3.3"
+  default  = "v0.3.4"
   nullable = false
 }
 
@@ -261,7 +261,7 @@ variable "token_hook_api_key" {
   sensitive   = true
 
   validation {
-    condition     = var.token_hook_api_key == null || length(coalesce(var.token_hook_api_key, "")) >= 32
+    condition     = var.token_hook_api_key == null ? true : length(var.token_hook_api_key) >= 32
     error_message = "token_hook_api_key must be at least 32 characters."
   }
 }

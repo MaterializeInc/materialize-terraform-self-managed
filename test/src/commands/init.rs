@@ -11,7 +11,7 @@ use crate::helpers::{
 };
 use crate::types::{CloudProvider, CommonTfVars, KindOryTfVars, TfVars};
 
-/// Initializes a new test run: copies example .tf files, writes tfvars,
+/// Initializes a new test run: copies example .tf files and lock file, writes tfvars,
 /// runs `terraform init`. Returns the path to the new test run directory.
 pub async fn phase_init(provider_args: &InitProvider) -> Result<PathBuf> {
     ci_log_group("Init", || async {
@@ -89,9 +89,14 @@ pub async fn phase_init(provider_args: &InitProvider) -> Result<PathBuf> {
         }
 
         println!("\nRunning terraform init...");
-        let init_result = run_cmd(Command::new("terraform").arg("init").current_dir(&dest))
-            .await
-            .context("terraform init failed");
+        // Fail rather than install a provider the example's lock file does not pin.
+        let init_result = run_cmd(
+            Command::new("terraform")
+                .args(["init", "-lockfile=readonly"])
+                .current_dir(&dest),
+        )
+        .await
+        .context("terraform init failed");
         if let Err(e) = init_result {
             // A failed init returns before `run --destroy-on-failure` gets a
             // test run to destroy, so the just-created kind cluster would
@@ -109,8 +114,7 @@ pub async fn phase_init(provider_args: &InitProvider) -> Result<PathBuf> {
     .await
 }
 
-/// Copies .tf files from the example directory to the test run directory,
-/// rewriting relative module source paths to account for the new location.
+/// Copies example files and applies the same test overrides on init and sync.
 pub(crate) async fn copy_example_files(
     src: &Path,
     dest: &Path,
@@ -125,6 +129,13 @@ pub(crate) async fn copy_example_files(
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
 
+        let file_type = entry.file_type().await?;
+        if name_str == ".terraform.lock.hcl" && file_type.is_file() {
+            tokio::fs::copy(entry.path(), dest.join(&name)).await?;
+            println!("  Copied {}", name_str);
+            continue;
+        }
+
         // Skip files we don't want to copy
         if !name_str.ends_with(".tf")
             || name_str == "dev_variables.tf"
@@ -133,10 +144,9 @@ pub(crate) async fn copy_example_files(
             continue;
         }
 
-        let file_type = entry.file_type().await?;
         if file_type.is_file() {
             let content = tokio::fs::read_to_string(entry.path()).await?;
-            let rewritten = rewrite_module_sources(&content, provider)?;
+            let rewritten = rewrite_example_file(&name_str, &content, provider)?;
             let dest_file = dest.join(&name);
             tokio::fs::write(&dest_file, rewritten).await?;
             println!("  Copied {}", name_str);
@@ -145,9 +155,7 @@ pub(crate) async fn copy_example_files(
     Ok(())
 }
 
-/// Rewrites module source paths from the example directory layout to the
-/// test/runs/{id}/ layout.
-fn rewrite_module_sources(content: &str, provider: CloudProvider) -> Result<String> {
+fn rewrite_example_file(name: &str, content: &str, provider: CloudProvider) -> Result<String> {
     use hcl_edit::expr::Expression;
 
     let provider_dir = provider.dir_name();
@@ -169,6 +177,10 @@ fn rewrite_module_sources(content: &str, provider: CloudProvider) -> Result<Stri
                 *attr.value_mut() = Expression::from(new_val);
             }
         }
+    }
+
+    if provider == CloudProvider::Azure && name == "main.tf" {
+        set_azure_grafana_database_sku(&mut body)?;
     }
 
     Ok(body.to_string())
@@ -228,6 +240,7 @@ fn build_tfvars(provider_args: &InitProvider, test_run_id: &str) -> Result<TfVar
                 ory_kratos_dsn: kind_postgres_url("kratos"),
                 ory_hydra_dsn: kind_postgres_url("hydra"),
                 ory_polis_dsn: kind_postgres_url("polis"),
+                ory_materialize_oidc: true,
             }),
         },
         InitProvider::Aws {
@@ -455,6 +468,34 @@ fn var_ref(name: &str) -> hcl_edit::expr::Expression {
     .into()
 }
 
+/// SKU for the Grafana database in the Azure test. Azure often has no capacity
+/// for the module's default burstable SKU in the test region, so CI uses the
+/// same general purpose SKU as the Materialize database.
+const AZURE_CI_GRAFANA_DATABASE_SKU: &str = "GP_Standard_D2ds_v5";
+
+fn set_azure_grafana_database_sku(body: &mut hcl_edit::structure::Body) -> Result<()> {
+    use hcl_edit::Decorate;
+    use hcl_edit::expr::{Expression, ObjectKey, ObjectValue, ObjectValueTerminator};
+
+    let module = find_module_mut(body, "monitoring")?;
+    let mut attr = module
+        .body
+        .get_attribute_mut("grafana_database")
+        .context("monitoring module in main.tf has no grafana_database")?;
+    let object = attr
+        .value_mut()
+        .as_object_mut()
+        .context("grafana_database in main.tf is not an object")?;
+
+    let mut key = ObjectKey::from(hcl_edit::Ident::new("sku_name"));
+    key.decor_mut().set_prefix("    ");
+    let mut value = ObjectValue::new(Expression::from(AZURE_CI_GRAFANA_DATABASE_SKU));
+    value.set_terminator(ObjectValueTerminator::Newline);
+    object.insert(key, value);
+
+    Ok(())
+}
+
 /// The two load-balancer acknowledgements only exist as variables in the
 /// cloud roots; kind has no load balancers, so they are omitted from its
 /// tfvars entirely (terraform warns about unused tfvars values).
@@ -535,4 +576,44 @@ async fn mount_userns_sysfs(test_run_id: &str) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn copying_azure_example_preserves_grafana_sku_on_sync() -> Result<()> {
+        let provider = CloudProvider::Azure;
+        let src = example_dir(provider)?;
+        let dest = std::env::temp_dir().join(generate_test_run_id());
+        std::fs::create_dir(&dest)?;
+
+        copy_example_files(&src, &dest, provider).await?;
+        let initial = std::fs::read_to_string(dest.join("main.tf"))?;
+        copy_example_files(&src, &dest, provider).await?;
+        let synced = std::fs::read_to_string(dest.join("main.tf"))?;
+        std::fs::remove_dir_all(&dest)?;
+
+        assert_eq!(initial, synced);
+        let body: hcl_edit::structure::Body = synced.parse()?;
+        let module = body
+            .get_blocks("module")
+            .find(|b| b.has_labels(&["monitoring"]))
+            .unwrap();
+        let object = module
+            .body
+            .get_attribute("grafana_database")
+            .unwrap()
+            .value
+            .as_object()
+            .unwrap();
+        let sku = object
+            .get(&hcl_edit::expr::ObjectKey::from(hcl_edit::Ident::new(
+                "sku_name",
+            )))
+            .context("missing grafana_database.sku_name after sync")?;
+        assert_eq!(sku.expr().as_str(), Some("GP_Standard_D2ds_v5"));
+        Ok(())
+    }
 }
