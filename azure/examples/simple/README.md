@@ -98,7 +98,7 @@ tags = {
 - `license_key`: Materialize license key
 
 **Optional Variables:**
-- `k8s_apiserver_authorized_networks`: List of authorized IP ranges for AKS API server access (defaults to `["0.0.0.0/0"]`)
+- `k8s_apiserver_authorized_networks` defaults to `["0.0.0.0/0"]`. An explicit `null` or `[]` allows only the cluster's NAT gateway. Include your own CIDR if you run Terraform from outside the cluster.
 - `ingress_cidr_blocks`: List of CIDR blocks allowed to reach the Load Balancer (defaults to `["0.0.0.0/0"]`)
 - `ingress_cidr_blocks_by_service`: Per-service allowlists that replace `ingress_cidr_blocks` for one group of load balancers (defaults to `{}`, so every group uses `ingress_cidr_blocks`). `console` covers the console, `balancerd` covers pgwire (6875) and the HTTP API (6876), and `grafana` covers Grafana. For example, `{ console = ["203.0.113.0/24"], balancerd = ["198.51.100.10/32"] }` lets an office reach the console while only one host reaches pgwire.
 - `internal_load_balancer`: Whether to use an internal load balancer (defaults to `true`)
