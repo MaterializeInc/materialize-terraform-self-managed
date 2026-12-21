@@ -220,7 +220,10 @@
  * ## Things to know
  *
  * - The proxy and connector pods run privileged, so the cluster must allow
- *   privileged pods. GKE Autopilot and EKS Fargate don't.
+ *   privileged pods. GKE Autopilot and EKS Fargate don't. The operator sets
+ *   this, not the chart or the module: the proxies route in the kernel, which
+ *   needs a TUN device and an init container that turns on IP forwarding.
+ *   The operator pod itself runs unprivileged, as a non-root user.
  * - Tailscale documents that with Cilium replacing kube-proxy, pgwire and
  *   routes to Service addresses need Cilium's socket load balancer limited to
  *   the host namespace (`socketLB.hostNamespaceOnly`). The console is not
@@ -267,6 +270,10 @@ locals {
   sql_ports     = local.publish_sql ? ["tcp:${var.sql_port}"] : []
   console_ports = local.publish_console ? ["tcp:443"] : []
 
+  # The chart's values for the pinned version:
+  # https://github.com/tailscale/tailscale/blob/v<chart_version>/cmd/k8s-operator/deploy/chart/values.yaml
+  # (for example v1.106.4). The proxies are configured with the ProxyClass
+  # below instead.
   values = {
     oauth = merge(
       { clientId = var.oauth_client_id },
@@ -278,6 +285,26 @@ locals {
       sharedACMEAccountKey = var.share_acme_account
       nodeSelector         = merge({ "kubernetes.io/os" = "linux" }, var.node_selector)
       tolerations          = local.tolerations
+      # The chart pulls on every start by default. The tag is pinned to the
+      # chart's version, so a cached image is the same one.
+      image = { pullPolicy = "IfNotPresent" }
+      # The chart sets none. The operator only talks to the Kubernetes and
+      # Tailscale APIs, so it runs unprivileged as a non-root user; the image
+      # runs as root by default, hence a fixed one. The root filesystem stays
+      # writable: the operator's own tailnet node writes its config under
+      # $HOME (its state is in a Secret), and the chart can't mount a
+      # volume for it.
+      extraEnv = [{ name = "HOME", value = "/tmp" }]
+      podSecurityContext = {
+        runAsNonRoot   = true
+        runAsUser      = 65532
+        runAsGroup     = 65532
+        seccompProfile = { type = "RuntimeDefault" }
+      }
+      securityContext = {
+        allowPrivilegeEscalation = false
+        capabilities             = { drop = ["ALL"] }
+      }
     }
     proxyConfig = {
       # A comma-separated string in the chart.
@@ -340,7 +367,13 @@ resource "kubectl_manifest" "proxy_class" {
       {
         statefulSet = {
           pod = merge(
-            { labels = local.proxy_pod_labels },
+            {
+              labels = local.proxy_pod_labels
+              # The operator pulls the proxy image on every start by default.
+              # Its tag is pinned to the operator's version.
+              tailscaleContainer     = { imagePullPolicy = "IfNotPresent" }
+              tailscaleInitContainer = { imagePullPolicy = "IfNotPresent" }
+            },
             length(var.node_selector) > 0 ? { nodeSelector = var.node_selector } : {},
             length(local.tolerations) > 0 ? { tolerations = local.tolerations } : {},
           )

@@ -219,7 +219,10 @@ module "tailscale_second_instance" {
 ## Things to know
 
 - The proxy and connector pods run privileged, so the cluster must allow
-  privileged pods. GKE Autopilot and EKS Fargate don't.
+  privileged pods. GKE Autopilot and EKS Fargate don't. The operator sets
+  this, not the chart or the module: the proxies route in the kernel, which
+  needs a TUN device and an init container that turns on IP forwarding.
+  The operator pod itself runs unprivileged, as a non-root user.
 - Tailscale documents that with Cilium replacing kube-proxy, pgwire and
   routes to Service addresses need Cilium's socket load balancer limited to
   the host namespace (`socketLB.hostNamespaceOnly`). The console is not
