@@ -420,6 +420,10 @@ module "ebs_csi_driver" {
     module.eks,
     module.base_node_group,
     module.coredns,
+    # The chart creates metrics Services, which the LBC's Service webhook must
+    # admit. Installed in parallel, the webhook is registered before its pod is
+    # ready, and the install fails with "no endpoints available".
+    module.aws_lbc,
     # The controller runs on this pool, and destroy's volume drain needs it
     # to detach volumes. Without this, destroy can remove the pool's nodes
     # during the drain, leaving the controller Pending and the drain timing out.
