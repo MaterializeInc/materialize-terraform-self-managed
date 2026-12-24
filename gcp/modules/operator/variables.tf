@@ -7,7 +7,7 @@ variable "name_prefix" {
 variable "operator_version" {
   description = "Version of the Materialize operator to install"
   type        = string
-  default     = "v26.55.0" # META: helm-chart version
+  default     = "v26.56.0" # META: helm-chart version
   nullable    = false
 }
 
