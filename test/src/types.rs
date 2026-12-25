@@ -112,6 +112,10 @@ pub struct KindOryTfVars {
     /// before it was added.
     #[serde(default)]
     pub ory_materialize_oidc: bool,
+    /// Puts Polis's public Service behind the reverse proxy. False for runs
+    /// initialized before it was added.
+    #[serde(default)]
+    pub ory_polis_sign_in_only: bool,
 }
 
 impl TfVars {
@@ -288,6 +292,7 @@ mod tests {
             ory_hydra_dsn: "h".into(),
             ory_polis_dsn: "p".into(),
             ory_materialize_oidc: true,
+            ory_polis_sign_in_only: true,
         };
         let json = serde_json::to_value(kind_tfvars(Some(expected.clone()))).unwrap();
         assert_eq!(json["enable_ory"], true);
@@ -332,6 +337,7 @@ mod tests {
                 ory_hydra_dsn: "h".into(),
                 ory_polis_dsn: "p".into(),
                 ory_materialize_oidc: false,
+                ory_polis_sign_in_only: false,
             })
         );
     }

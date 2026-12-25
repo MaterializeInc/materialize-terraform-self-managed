@@ -73,16 +73,16 @@ variable "kratos_cookie_domain" {
 }
 
 variable "single_domain_fqdn" {
-  description = "When set, Hydra and Kratos are served behind this single hostname under path prefixes (/hydra, /kratos) via a reverse proxy, instead of one hostname and LoadBalancer per service. The OIDC issuer becomes https://<fqdn>/hydra. Leave null to keep the per-service hostname layout. The selfservice UI keeps its own hostname because its assets are root-mounted, and Polis keeps its own hostname because the customer IdP must reach it directly."
+  description = "When set, Hydra and Kratos are served behind this single hostname under path prefixes (/hydra, /kratos) via a reverse proxy, instead of one hostname and LoadBalancer per service. The OIDC issuer becomes https://<fqdn>/hydra. Leave null to keep the per-service hostname layout. The selfservice UI keeps its own hostname because its assets are root-mounted, and Polis keeps its own hostname because an IdP pushing SCIM must reach it directly."
   type        = string
   default     = null
 }
 
 variable "single_domain_proxy_image" {
-  description = "Container image for the single-domain reverse proxy. Defaults to the public pingap image, pinned by digest. Point this at a hardened build pulled through the OEL registry proxy for production; the proxy pod uses the same OEL registry pull secret, so an image under the OEL proxy authenticates with the license key. The pod runs as UID 65532 with a read-only root filesystem and a writable /tmp."
+  description = "Container image for the reverse proxy, deployed when single_domain_fqdn or polis_sign_in_only is set. Defaults to the public pingap image, pinned by digest. Point this at a hardened build pulled through the OEL registry proxy for production; the proxy pod uses the same OEL registry pull secret, so an image under the OEL proxy authenticates with the license key. The pod runs as UID 65532 with a read-only root filesystem and a writable /tmp."
   type        = string
   # renovate: datasource=docker depName=vicanso/pingap
-  default  = "vicanso/pingap:0.12.1-full@sha256:88aaf15f953e64450162f19041952c65dfe43102d103d77198142b1a91ad7492"
+  default  = "vicanso/pingap:0.18.0@sha256:107eb9e0f1e26840bc2635c57cbd7cd125d87dec928aff7cc961971b49a28f41"
   nullable = false
 }
 
@@ -511,6 +511,13 @@ variable "oauth2_client_post_logout_redirect_uris" {
 
 variable "enable_polis" {
   description = "Deploy Ory Polis (SAML-to-OIDC bridge) as part of the stack. When true, polis_fqdn and polis_dsn must be provided."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "polis_sign_in_only" {
+  description = "Serve only Polis's sign-in paths on its public hostname, through the reverse proxy. Polis has a single port, so by default the hostname also serves its admin API and admin UI, protected by the API key and login, and its SCIM endpoint. When true those answer only in-cluster, on the plain HTTP polis Service (port 5225), so leave this false if an IdP pushes SCIM to polis_fqdn. The polis-internal Service is not created either; point a CoreDNS rewrite of polis_fqdn at polis-public-lb instead."
   type        = bool
   default     = false
   nullable    = false
