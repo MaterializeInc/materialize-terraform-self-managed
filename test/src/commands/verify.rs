@@ -8,7 +8,9 @@ use tokio::process::Command;
 use crate::helpers::{
     ci_log_group, kubectl, read_tfvars, retry, run_cmd, run_cmd_output, write_lifecycle,
 };
-use crate::types::{CloudProvider, MaterializeOidcOutput, OryOutput, TerraformOutputs, TfVars};
+use crate::types::{
+    CloudProvider, MaterializeOidcOutput, OryOutput, OryService, TerraformOutputs, TfVars,
+};
 
 /// Runs verification commands against an applied test environment.
 pub async fn phase_verify(dir: &Path) -> Result<()> {
@@ -80,6 +82,20 @@ pub async fn phase_verify(dir: &Path) -> Result<()> {
             if let Err(e) = verify_ory(dir, &kubeconfig, ory).await {
                 dump_ory_diagnostics(&kubeconfig, &ory.namespace).await;
                 return Err(e);
+            }
+
+            if let TfVars::Kind {
+                ory: Some(vars), ..
+            } = &tfvars
+                && vars.ory_polis_sign_in_only
+            {
+                verify_polis_sign_in_only(
+                    &dir.join(ORY_CA_FILE),
+                    &kubeconfig,
+                    &ory.namespace,
+                    ory.service("polis")?,
+                )
+                .await?;
             }
 
             if let Some(oidc) = &ory.materialize_oidc {
@@ -709,7 +725,17 @@ const HYDRA_ADMIN_PORT: u16 = 4445;
 const ORY_HEALTH_PATHS: &[(&str, &str)] = &[
     ("kratos", "/health/ready"),
     ("ui", "/health/ready"),
-    ("polis", "/api/health"),
+    // Polis's health endpoint is not a sign-in path, so the proxy refuses it.
+    ("polis", "/.well-known/openid-configuration"),
+];
+
+/// Polis paths the reverse proxy must refuse with `ory_polis_sign_in_only`:
+/// the admin API, plainly and through a sign-in path, and SCIM.
+const POLIS_BLOCKED_PATHS: &[&str] = &[
+    "/api/v1/sso",
+    "/api/oauth/../v1/sso",
+    "/api/oauth/%2e%2e/v1/sso",
+    "/api/scim/v2.0/directory/Users",
 ];
 
 /// Checks the Ory stack end to end from outside the cluster: every
@@ -850,6 +876,28 @@ async fn verify_ory(dir: &Path, kubeconfig: &Path, ory: &OryOutput) -> Result<()
         println!("  [ok] {component} is healthy");
     }
 
+    Ok(())
+}
+
+/// Checks that Polis's public Service refuses everything but sign-in paths.
+/// Polis itself answers its admin API with 401 without a key, so a 404 is the
+/// proxy's.
+async fn verify_polis_sign_in_only(
+    ca: &Path,
+    kubeconfig: &Path,
+    ns: &str,
+    polis: &OryService,
+) -> Result<()> {
+    for path in POLIS_BLOCKED_PATHS {
+        let status = with_port_forward(kubeconfig, ns, &polis.name, 443, |port| {
+            curl_status(ca, &polis.host, port, path, &["--path-as-is"])
+        })
+        .await?;
+        if status != 404 {
+            bail!("expected the proxy to refuse {path} on Polis with 404, got {status}");
+        }
+    }
+    println!("  [ok] Polis serves only its sign-in paths");
     Ok(())
 }
 

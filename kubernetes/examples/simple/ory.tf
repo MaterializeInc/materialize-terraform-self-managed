@@ -84,6 +84,8 @@ module "ory" {
   polis_fqdn   = var.ory_enable_polis ? local.ory_hosts.polis : null
   polis_dsn    = var.ory_enable_polis ? var.ory_polis_dsn : null
 
+  polis_sign_in_only = var.ory_polis_sign_in_only
+
   license_key_jwt = var.license_key
 
   cert_issuer_ref = {
