@@ -243,7 +243,7 @@ module "tailscale_second_instance" {
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.10 |
 | <a name="requirement_helm"></a> [helm](#requirement\_helm) | ~> 2.0 |
-| <a name="requirement_kubectl"></a> [kubectl](#requirement\_kubectl) | 3.0.3 |
+| <a name="requirement_kubectl"></a> [kubectl](#requirement\_kubectl) | 3.0.4 |
 | <a name="requirement_kubernetes"></a> [kubernetes](#requirement\_kubernetes) | ~> 2.0 |
 
 ## Providers
@@ -251,7 +251,7 @@ module "tailscale_second_instance" {
 | Name | Version |
 | ---- | ------- |
 | <a name="provider_helm"></a> [helm](#provider\_helm) | ~> 2.0 |
-| <a name="provider_kubectl"></a> [kubectl](#provider\_kubectl) | 3.0.3 |
+| <a name="provider_kubectl"></a> [kubectl](#provider\_kubectl) | 3.0.4 |
 | <a name="provider_kubernetes"></a> [kubernetes](#provider\_kubernetes) | ~> 2.0 |
 
 ## Modules
@@ -263,9 +263,9 @@ No modules.
 | Name | Type |
 | ---- | ---- |
 | [helm_release.operator](https://registry.terraform.io/providers/hashicorp/helm/latest/docs/resources/release) | resource |
-| [kubectl_manifest.connector](https://registry.terraform.io/providers/alekc/kubectl/3.0.3/docs/resources/manifest) | resource |
-| [kubectl_manifest.proxy_class](https://registry.terraform.io/providers/alekc/kubectl/3.0.3/docs/resources/manifest) | resource |
-| [kubectl_manifest.proxy_group](https://registry.terraform.io/providers/alekc/kubectl/3.0.3/docs/resources/manifest) | resource |
+| [kubectl_manifest.connector](https://registry.terraform.io/providers/alekc/kubectl/3.0.4/docs/resources/manifest) | resource |
+| [kubectl_manifest.proxy_class](https://registry.terraform.io/providers/alekc/kubectl/3.0.4/docs/resources/manifest) | resource |
+| [kubectl_manifest.proxy_group](https://registry.terraform.io/providers/alekc/kubectl/3.0.4/docs/resources/manifest) | resource |
 | [kubernetes_ingress_v1.console](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/ingress_v1) | resource |
 | [kubernetes_namespace.this](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/namespace) | resource |
 | [kubernetes_network_policy_v1.allow_proxies](https://registry.terraform.io/providers/hashicorp/kubernetes/latest/docs/resources/network_policy_v1) | resource |
