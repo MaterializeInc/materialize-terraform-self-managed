@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -738,6 +739,18 @@ const POLIS_BLOCKED_PATHS: &[&str] = &[
     "/api/scim/v2.0/directory/Users",
 ];
 
+/// Polis sign-in paths that its discovery document doesn't list.
+const POLIS_SIGN_IN_PATHS: &[&str] = &[
+    "/.well-known/sp-metadata",
+    "/api/oauth/oidc",
+    "/api/oauth/saml",
+    "/error",
+    POLIS_IDP_PICKER,
+];
+
+/// Polis's page for choosing an IdP, which it only serves with an `authFlow`.
+const POLIS_IDP_PICKER: &str = "/idp/select?authFlow=sp-initiated";
+
 /// Checks the Ory stack end to end from outside the cluster: every
 /// deployment is up, Hydra serves discovery under the configured issuer,
 /// Hydra Maester registered the Materialize OAuth2 client, Hydra issues a
@@ -879,9 +892,10 @@ async fn verify_ory(dir: &Path, kubeconfig: &Path, ory: &OryOutput) -> Result<()
     Ok(())
 }
 
-/// Checks that Polis's public Service refuses everything but sign-in paths.
-/// Polis itself answers its admin API with 401 without a key, so a 404 is the
-/// proxy's.
+/// Checks that Polis's public Service serves its sign-in paths and refuses the
+/// rest. The proxy and Polis both answer an unknown path with 404, so a sign-in
+/// path that a Polis update moves fails here. Polis answers its admin API with
+/// 401 without a key, so a 404 there is the proxy's.
 async fn verify_polis_sign_in_only(
     ca: &Path,
     kubeconfig: &Path,
@@ -897,7 +911,41 @@ async fn verify_polis_sign_in_only(
             bail!("expected the proxy to refuse {path} on Polis with 404, got {status}");
         }
     }
-    println!("  [ok] Polis serves only its sign-in paths");
+    println!("  [ok] the proxy refuses Polis's admin API and SCIM");
+
+    let checked = with_port_forward(kubeconfig, ns, &polis.name, 443, |port| async move {
+        let discovery: PolisDiscovery = curl_json(
+            ca,
+            &polis.host,
+            port,
+            "/.well-known/openid-configuration",
+            &[],
+        )
+        .await?;
+        let picker = curl_https(ca, &polis.host, port, POLIS_IDP_PICKER, &[]).await?;
+        let scripts = next_static_paths(&picker);
+        if scripts.is_empty() {
+            bail!("found no scripts in Polis's IdP picker");
+        }
+        let paths: Vec<&str> = discovery
+            .endpoint_paths()?
+            .into_iter()
+            .chain(POLIS_SIGN_IN_PATHS.iter().copied())
+            .chain(scripts)
+            .collect();
+        for path in &paths {
+            let status = curl_status(ca, &polis.host, port, path, &[]).await?;
+            if status == 404 || status >= 500 {
+                bail!(
+                    "Polis's sign-in path {path} returned {status}; if Polis moved it, \
+                     update polis_sign_in_paths in ory-stack"
+                );
+            }
+        }
+        Ok(paths.len())
+    })
+    .await?;
+    println!("  [ok] Polis serves its {checked} sign-in paths");
     Ok(())
 }
 
@@ -1076,6 +1124,40 @@ async fn create_hydra_client(
 #[derive(Deserialize)]
 struct OidcDiscovery {
     issuer: String,
+}
+
+/// The sign-in endpoints in Polis's OpenID discovery document.
+#[derive(Deserialize)]
+struct PolisDiscovery {
+    issuer: String,
+    authorization_endpoint: String,
+    token_endpoint: String,
+    userinfo_endpoint: String,
+    jwks_uri: String,
+}
+
+impl PolisDiscovery {
+    fn endpoint_paths(&self) -> Result<Vec<&str>> {
+        [
+            &self.authorization_endpoint,
+            &self.token_endpoint,
+            &self.userinfo_endpoint,
+            &self.jwks_uri,
+        ]
+        .into_iter()
+        .map(|url| {
+            url.strip_prefix(&self.issuer)
+                .with_context(|| format!("{url} is not under Polis's issuer {}", self.issuer))
+        })
+        .collect()
+    }
+}
+
+/// The scripts and styles a Next.js page loads.
+fn next_static_paths(html: &str) -> BTreeSet<&str> {
+    html.split('"')
+        .filter(|s| s.starts_with("/_next/static/"))
+        .collect()
 }
 
 #[derive(Deserialize)]
