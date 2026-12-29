@@ -78,6 +78,13 @@ variable "ory_enable_polis" {
   nullable    = false
 }
 
+variable "ory_polis_sign_in_only" {
+  description = "Serve only Polis's sign-in paths on its polis-public-lb Service, so what you put in front of it does not expose the admin API. This also leaves out the SCIM endpoint. Both still answer on the polis Service."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "ory_kratos_dsn" {
   description = "PostgreSQL connection URL for the Kratos database, e.g. postgres://user:pass@host:5432/kratos?sslmode=require. Required when enable_ory is true."
   type        = string

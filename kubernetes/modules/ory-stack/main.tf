@@ -22,6 +22,10 @@ locals {
   # Polis is optional and gated by var.enable_polis.
   wire_polis = var.enable_polis
 
+  # Whether Polis's public hostname goes through the reverse proxy below,
+  # which passes only the sign-in paths.
+  proxy_polis = local.wire_polis && var.polis_sign_in_only
+
   # The lb_* inputs only apply to LoadBalancer Services.
   load_balancer = var.service_type == "LoadBalancer"
 
@@ -132,15 +136,15 @@ locals {
     local.wire_polis ? {
       polis-public-lb = {
         role         = "polis"
-        app_name     = "polis"
-        app_instance = "polis"
-        target_port  = 8443
+        app_name     = local.proxy_polis ? local.single_domain_proxy_name : "polis"
+        app_instance = local.proxy_polis ? null : "polis"
+        target_port  = local.proxy_polis ? local.polis_proxy_port : 8443
       }
   } : {})
 
   # cert-manager Certificate map for the browser-facing services. Polis is added
   # when enabled and its cert is mounted into the chart's TLS-terminating nginx
-  # sidecar.
+  # sidecar, or into the reverse proxy when that serves it.
   ory_certs = merge(
     local.single_domain_enabled ? {
       single-domain-tls = { fqdn = var.single_domain_fqdn, cluster_svc = null }
@@ -660,8 +664,9 @@ module "ory_polis" {
   secrets_supplied       = var.secrets_supplied
 
   # Secret consumed by the chart's TLS-terminating nginx sidecar: the one the
-  # polis-tls Certificate in ory_certs writes, or var.tls_secret_name.
-  tls_secret_name = local.tls_secret_names["polis-tls"]
+  # polis-tls Certificate in ory_certs writes, or var.tls_secret_name. Null
+  # drops the sidecar, since the reverse proxy then terminates TLS.
+  tls_secret_name = local.proxy_polis ? null : local.tls_secret_names["polis-tls"]
 
   node_selector = var.node_selector
 
@@ -696,10 +701,10 @@ resource "kubernetes_service_v1" "ory_lb" {
     # stable address to allowlist. Null lets the cloud assign an ephemeral one.
     load_balancer_ip = local.load_balancer ? try(var.lb_overrides[each.value.role].load_balancer_ip, null) : null
 
-    selector = {
-      "app.kubernetes.io/name"     = each.value.app_name
-      "app.kubernetes.io/instance" = each.value.app_instance
-    }
+    selector = merge(
+      { "app.kubernetes.io/name" = each.value.app_name },
+      each.value.app_instance != null ? { "app.kubernetes.io/instance" = each.value.app_instance } : {},
+    )
 
     port {
       name        = "https"
@@ -722,6 +727,7 @@ resource "kubernetes_service_v1" "ory_lb" {
     module.ory_kratos,
     module.ory_hydra,
     module.ory_polis,
+    kubernetes_deployment_v1.single_domain_proxy,
   ]
 }
 
@@ -832,10 +838,14 @@ locals {
     var.deploy_selfservice_ui ? {
       selfservice-ui = { pod_labels = local.ui_pod_labels, port = module.ory_selfservice_ui[0].port, external = true, materialize = false }
     } : {},
-    # Polis's TLS sidecar serves its admin API and SCIM endpoint too, so it is
-    # kept apart from the Materialize namespace.
+    # Polis serves its admin API and SCIM endpoint here too, so it is kept
+    # apart from the Materialize namespace, and from the load balancer when the
+    # reverse proxy fronts it.
     local.wire_polis ? {
-      polis = { pod_labels = local.polis_pod_labels, port = 8443, external = true, materialize = false }
+      polis = { pod_labels = local.polis_pod_labels, port = local.proxy_polis ? 5225 : 8443, external = !local.proxy_polis, materialize = false }
+    } : {},
+    local.proxy_polis ? {
+      polis-proxy = { pod_labels = local.single_domain_proxy_pod_labels, port = local.polis_proxy_port, external = true, materialize = false }
     } : {},
     local.single_domain_enabled ? {
       single-domain-proxy = { pod_labels = local.single_domain_proxy_pod_labels, port = 8443, external = true, materialize = local.admit_materialize }
@@ -986,32 +996,78 @@ resource "kubernetes_network_policy_v1" "ory_admin_ingress" {
   depends_on = [kubernetes_namespace.ory]
 }
 
-# Single-domain reverse proxy (optional) -------------------------------------
+# Reverse proxy (optional) ---------------------------------------------------
 #
 # When var.single_domain_fqdn is set, this pingap proxy fronts Hydra and Kratos
 # on one hostname under path prefixes (/hydra, /kratos), terminating TLS with one
 # cert. The selfservice UI keeps its own hostname (its assets are root-mounted, so
-# it can't run under a path prefix). Gated by local.single_domain_enabled (see
-# main.tf). Pingap (a Rust reverse proxy) over nginx because it re-resolves
-# upstream DNS instead of caching the pod IP at startup.
+# it can't run under a path prefix). Pingap (a Rust reverse proxy) over nginx
+# because it picks up a renewed certificate without a restart.
+#
+# With var.polis_sign_in_only it also fronts Polis, on a port of its own: each
+# port has its own load balancer and allowed ranges, so a caller let in by one
+# can't reach the other's service by changing the hostname.
 
 locals {
   single_domain_proxy_name = "ory-single-domain-proxy"
+  proxy_enabled            = local.single_domain_enabled || local.proxy_polis
+  polis_proxy_port         = 8444
+  proxy_ports = merge(
+    local.single_domain_enabled ? { https = 8443 } : {},
+    local.proxy_polis ? { polis-https = local.polis_proxy_port } : {},
+  )
 
-  # Each location strips its prefix (rewrite) so the upstream sees root paths.
-  # Hydra/Kratos emit prefixed absolute URLs (issuer/base_url carry the path),
-  # so the browser round-trips through the same prefix.
-  single_domain_pingap_conf = <<-EOT
+  # One entry per Secret: both hostnames share one with var.tls_secret_name.
+  proxy_tls_secrets = distinct(concat(
+    local.single_domain_enabled ? [local.tls_secret_names["single-domain-tls"]] : [],
+    local.proxy_polis ? [local.tls_secret_names["polis-tls"]] : [],
+  ))
+
+  # What a SAML sign-in uses, from the browser and from Kratos. Matched exactly
+  # rather than by prefix, so a path like /api/oauth/../v1/sso can't reach the
+  # admin API.
+  polis_sign_in_paths = concat([for path in [
+    "/.well-known/openid-configuration",
+    "/.well-known/sp-metadata",
+    "/api/oauth/authorize",
+    "/api/oauth/oidc",
+    "/api/oauth/saml",
+    "/api/oauth/token",
+    "/api/oauth/userinfo",
+    "/error",
+    "/idp/select",
+    "/oauth/jwks",
+    ] : "=${path}"], [
+    # The scripts /idp/select needs. No segment can start with a dot.
+    "~^/_next/static(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$",
+  ])
+
+  single_domain_pingap_conf = join("\n", concat(
+    [local.pingap_base_conf],
+    local.pingap_certificates_conf,
+    local.single_domain_enabled ? [local.pingap_hydra_kratos_conf] : [],
+    local.proxy_polis ? concat(local.pingap_polis_locations_conf, [local.pingap_polis_conf]) : [],
+  ))
+
+  pingap_base_conf = <<-EOT
     # The root filesystem is read-only; /tmp is an emptyDir.
     [basic]
     pid_file = "/tmp/pingap.pid"
     upgrade_sock = "/tmp/pingap_upgrade.sock"
+  EOT
 
-    [certificates.ory]
-    tls_cert = "/opt/pingap/certs/tls.crt"
-    tls_key = "/opt/pingap/certs/tls.key"
-    is_default = true
+  pingap_certificates_conf = [for i, _ in local.proxy_tls_secrets : <<-EOT
+    [certificates.ory-${i}]
+    tls_cert = "/opt/pingap/certs/${i}/tls.crt"
+    tls_key = "/opt/pingap/certs/${i}/tls.key"
+    is_default = ${i == 0}
+  EOT
+  ]
 
+  # Each location strips its prefix (rewrite) so the upstream sees root paths.
+  # Hydra/Kratos emit prefixed absolute URLs (issuer/base_url carry the path),
+  # so the browser round-trips through the same prefix.
+  pingap_hydra_kratos_conf = <<-EOT
     [upstreams.hydra]
     addrs = ["hydra-public.${var.namespace}.svc.cluster.local:4444"]
     discovery = "dns"
@@ -1052,10 +1108,29 @@ locals {
     global_certificates = true
     locations = ["hydra", "kratos", "hydra-oauth-metadata", "hydra-oidc-metadata"]
   EOT
+
+  pingap_polis_locations_conf = [for i, path in local.polis_sign_in_paths : <<-EOT
+    [locations.polis-${i}]
+    path = "${path}"
+    upstream = "polis"
+    proxy_set_headers = ["X-Forwarded-Proto:https"]
+  EOT
+  ]
+
+  pingap_polis_conf = <<-EOT
+    [upstreams.polis]
+    addrs = ["polis.${var.namespace}.svc.cluster.local:5225"]
+    discovery = "dns"
+
+    [servers.polis]
+    addr = "0.0.0.0:${local.polis_proxy_port}"
+    global_certificates = true
+    locations = ${jsonencode([for i, _ in local.polis_sign_in_paths : "polis-${i}"])}
+  EOT
 }
 
 resource "kubernetes_config_map_v1" "single_domain_proxy" {
-  count = local.single_domain_enabled ? 1 : 0
+  count = local.proxy_enabled ? 1 : 0
 
   metadata {
     name      = local.single_domain_proxy_name
@@ -1070,7 +1145,7 @@ resource "kubernetes_config_map_v1" "single_domain_proxy" {
 }
 
 resource "kubernetes_deployment_v1" "single_domain_proxy" {
-  count = local.single_domain_enabled ? 1 : 0
+  count = local.proxy_enabled ? 1 : 0
 
   metadata {
     name      = local.single_domain_proxy_name
@@ -1120,12 +1195,16 @@ resource "kubernetes_deployment_v1" "single_domain_proxy" {
           # through the OEL registry proxy; see single_domain_proxy_image.
           image             = var.single_domain_proxy_image
           image_pull_policy = "IfNotPresent"
-          args              = ["-c", "/opt/pingap/conf"]
+          # autoreload is what picks up a renewed certificate.
+          args = ["-c", "/opt/pingap/conf", "--autoreload"]
 
-          port {
-            name           = "https"
-            container_port = 8443
-            protocol       = "TCP"
+          dynamic "port" {
+            for_each = local.proxy_ports
+            content {
+              name           = port.key
+              container_port = port.value
+              protocol       = "TCP"
+            }
           }
 
           # subPath so the dir holds only pingap.toml. A plain ConfigMap dir mount
@@ -1138,10 +1217,13 @@ resource "kubernetes_deployment_v1" "single_domain_proxy" {
             read_only  = true
           }
 
-          volume_mount {
-            name       = "tls"
-            mount_path = "/opt/pingap/certs"
-            read_only  = true
+          dynamic "volume_mount" {
+            for_each = local.proxy_tls_secrets
+            content {
+              name       = "tls-${volume_mount.key}"
+              mount_path = "/opt/pingap/certs/${volume_mount.key}"
+              read_only  = true
+            }
           }
 
           volume_mount {
@@ -1150,13 +1232,13 @@ resource "kubernetes_deployment_v1" "single_domain_proxy" {
           }
 
           liveness_probe {
-            tcp_socket { port = 8443 }
+            tcp_socket { port = values(local.proxy_ports)[0] }
             initial_delay_seconds = 5
             period_seconds        = 10
           }
 
           readiness_probe {
-            tcp_socket { port = 8443 }
+            tcp_socket { port = values(local.proxy_ports)[0] }
             initial_delay_seconds = 3
             period_seconds        = 5
           }
@@ -1188,10 +1270,13 @@ resource "kubernetes_deployment_v1" "single_domain_proxy" {
           }
         }
 
-        volume {
-          name = "tls"
-          secret {
-            secret_name = local.tls_secret_names["single-domain-tls"]
+        dynamic "volume" {
+          for_each = local.proxy_tls_secrets
+          content {
+            name = "tls-${volume.key}"
+            secret {
+              secret_name = volume.value
+            }
           }
         }
 
@@ -1208,6 +1293,7 @@ resource "kubernetes_deployment_v1" "single_domain_proxy" {
   depends_on = [
     module.ory_kratos,
     module.ory_hydra,
+    module.ory_polis,
     kubectl_manifest.ory_certificate,
     kubernetes_secret.ory_oel_registry,
   ]

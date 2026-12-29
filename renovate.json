@@ -92,7 +92,7 @@
         "fixes as plain patch releases, so the shared preset's 3-day minimumReleaseAge would hold a CVE fix",
         "back after the image is finally published. osvVulnerabilityAlerts does not help here: OSV has no",
         "data for Docker image tags. Its own group keeps the bump out of the `regex non-breaking` PR, so it",
-        "can merge without waiting on unrelated updates."
+        "can merge without waiting on unrelated updates. Even minors are nginx's stable branches."
       ],
       "matchDatasources": [
         "docker"
@@ -100,6 +100,7 @@
       "matchPackageNames": [
         "nginx/nginx-unprivileged"
       ],
+      "allowedVersions": "/^\\d+\\.\\d*[02468]\\./",
       "minimumReleaseAge": null,
       "groupName": "nginx-unprivileged"
     }
@@ -122,12 +123,12 @@
     },
     {
       "customType": "regex",
-      "description": "Generic `# renovate:` annotation for pinned values in Terraform, e.g. image tags in variable defaults or locals. Put the comment on the line directly above the assignment: `# renovate: datasource=docker depName=<image> registryUrl=<registry>` (packageName, registryUrl and versioning are optional).",
+      "description": "Generic `# renovate:` annotation for pinned values in Terraform, e.g. image tags in variable defaults or locals. Put the comment on the line directly above the assignment: `# renovate: datasource=docker depName=<image> registryUrl=<registry>` (packageName, registryUrl and versioning are optional). The value can be a bare version, `<tag>@<digest>` or `<image>:<tag>@<digest>`.",
       "managerFilePatterns": [
         "/\\.tf$/"
       ],
       "matchStrings": [
-        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+packageName=(?<packageName>\\S+))?(?:\\s+registryUrl=(?<registryUrl>\\S+))?(?:\\s+versioning=(?<versioning>\\S+))?\\s*\\n\\s*[\\w.-]+\\s*=\\s*\"(?<currentValue>[^\"]+)\""
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+packageName=(?<packageName>\\S+))?(?:\\s+registryUrl=(?<registryUrl>\\S+))?(?:\\s+versioning=(?<versioning>\\S+))?\\s*\\n\\s*[\\w.-]+\\s*=\\s*\"(?:[^\\s\"@]+:)?(?<currentValue>[^\\s\":@]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""
       ]
     },
     {
