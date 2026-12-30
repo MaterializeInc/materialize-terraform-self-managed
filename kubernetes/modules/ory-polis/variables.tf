@@ -300,7 +300,7 @@ variable "tls_sidecar_image" {
     registry   = "docker.io"
     repository = "nginx/nginx-unprivileged"
     # renovate: datasource=docker depName=nginx/nginx-unprivileged
-    tag = "1.30.7-alpine@sha256:0c53a1f2890c3526bfd201440f0fd3970e5b78f80630f58284aad0d34b5ec7bd"
+    tag = "1.30.9-alpine@sha256:b9d79d7aac95e04034fa9db151ec63d82bf3f9dd5fdeca24407901e1e9ff8509"
   }
   nullable = false
 }
