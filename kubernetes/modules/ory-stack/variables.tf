@@ -82,7 +82,7 @@ variable "single_domain_proxy_image" {
   description = "Container image for the reverse proxy, deployed when single_domain_fqdn or polis_sign_in_only is set. Defaults to the public pingap image, pinned by digest. Point this at a hardened build pulled through the OEL registry proxy for production; the proxy pod uses the same OEL registry pull secret, so an image under the OEL proxy authenticates with the license key. The pod runs as UID 65532 with a read-only root filesystem and a writable /tmp."
   type        = string
   # renovate: datasource=docker depName=vicanso/pingap
-  default  = "vicanso/pingap:0.18.0@sha256:107eb9e0f1e26840bc2635c57cbd7cd125d87dec928aff7cc961971b49a28f41"
+  default  = "vicanso/pingap:0.19.0@sha256:ba66dc39b49dc6fc355da0eda8cffa5d2f9bb94157d9d7616ae77e695538b7fd"
   nullable = false
 }
 
