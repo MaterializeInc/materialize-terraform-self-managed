@@ -23,7 +23,7 @@ locals {
 
 module "vpc" {
   source  = "terraform-google-modules/network/google"
-  version = "18.3.1"
+  version = "18.4.0"
 
   project_id   = var.project_id
   network_name = "${var.prefix}-network"
