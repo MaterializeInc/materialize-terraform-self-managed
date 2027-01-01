@@ -151,6 +151,20 @@ variable "saml_audience" {
   default     = null
 }
 
+variable "saml_connections" {
+  description = "SAML connections Polis registers at startup, keyed by connection name. OIDC clients use `tenant=<tenant>&product=<product>` as the client_id and `client_secret_verifier` as the client_secret. Polis keeps one connection per tenant, product and IdP entity ID and asks users to choose when a product has several, so use a new product when moving to another IdP. Removing an entry does not delete its connection from the Polis database. Polis does not become ready if it cannot parse the metadata."
+  type = map(object({
+    tenant               = string
+    product              = string
+    redirect_urls        = list(string)
+    default_redirect_url = string
+    raw_idp_metadata_xml = string
+  }))
+  default   = {}
+  nullable  = false
+  sensitive = true
+}
+
 # Image
 variable "image_registry" {
   description = "Override for the Polis container image registry. Null uses the chart's default (europe-docker.pkg.dev for OEL)."

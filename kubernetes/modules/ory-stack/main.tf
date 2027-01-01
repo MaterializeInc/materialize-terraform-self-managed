@@ -87,6 +87,32 @@ locals {
   login_flow_url              = local.selfservice_ui_consent_only ? var.login_url : "${local.ui_external_url}/login"
   polis_external_url          = local.wire_polis ? "https://${var.polis_fqdn}" : null
 
+  # Entries without a client_id are registered in Polis here. The product has
+  # a hash of the metadata in it: under a fixed one, Polis keeps the old IdP's
+  # connection after a move to another IdP and asks users to choose.
+  polis_tenant = "materialize"
+  polis_saml_products = {
+    for p in var.saml_providers : p.id => "${p.id}-${substr(sha256(p.raw_idp_metadata_xml), 0, 12)}" if p.client_id == null
+  }
+  polis_saml_connections = {
+    for p in var.saml_providers : p.id => {
+      tenant               = local.polis_tenant
+      product              = local.polis_saml_products[p.id]
+      redirect_urls        = ["${local.kratos_external_url}/self-service/methods/saml/callback/${p.id}"]
+      default_redirect_url = "${local.kratos_external_url}/self-service/methods/saml/callback/${p.id}"
+      raw_idp_metadata_xml = p.raw_idp_metadata_xml
+    } if p.client_id == null
+  }
+  saml_providers = [
+    for p in var.saml_providers : p.client_id != null ? p : merge(p, {
+      client_id     = "tenant=${local.polis_tenant}&product=${local.polis_saml_products[p.id]}"
+      client_secret = one(module.ory_polis[*].client_secret_verifier)
+      issuer_url    = local.polis_external_url
+      auth_url      = "${local.polis_external_url}/api/oauth/authorize"
+      token_url     = "${local.polis_external_url}/api/oauth/token"
+    })
+  ]
+
   # Kratos cookies are host-only unless var.kratos_cookie_domain is set, and it
   # must be set whenever a page serving Kratos flows (the UI, or the login page
   # in consent-only mode) is on another host. The UI keeps its own hostname in
@@ -470,7 +496,7 @@ module "ory_kratos" {
 
   upstream_identity_providers = var.upstream_identity_providers
 
-  saml_providers         = var.saml_providers
+  saml_providers         = local.saml_providers
   saml_base_redirect_uri = local.kratos_external_url
 
   depends_on = [
@@ -645,6 +671,8 @@ module "ory_polis" {
   dsn           = var.polis_dsn
   external_url  = local.polis_external_url
   saml_audience = var.polis_saml_audience
+
+  saml_connections = local.polis_saml_connections
 
   chart_registry        = var.polis_chart_registry != null ? var.polis_chart_registry : local.oel_registry_host
   chart_repository      = var.polis_chart_repository != null ? var.polis_chart_repository : local.polis_chart_repository

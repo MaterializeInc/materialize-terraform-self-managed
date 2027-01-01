@@ -108,10 +108,42 @@ locals {
     value = "false"
   }]
 
+  # Polis loads every <name>.js with its <name>.xml from this directory each
+  # time it starts, and updates the connections it already has.
+  saml_connections_dir     = "/etc/polis/connections"
+  saml_connections_enabled = nonsensitive(length(var.saml_connections) > 0)
+  saml_connection_files = merge(
+    { for name, c in var.saml_connections : "${name}.js" => "module.exports = ${jsonencode({
+      tenant             = c.tenant
+      product            = c.product
+      name               = name
+      redirectUrl        = c.redirect_urls
+      defaultRedirectUrl = c.default_redirect_url
+    })};" },
+    { for name, c in var.saml_connections : "${name}.xml" => c.raw_idp_metadata_xml },
+  )
+
+  saml_connections_env = local.saml_connections_enabled ? [{
+    name  = "PRE_LOADED_CONNECTION"
+    value = local.saml_connections_dir
+  }] : []
+
+  saml_connections_volumes = local.saml_connections_enabled ? [{
+    name   = "saml-connections"
+    secret = { secretName = kubernetes_secret.saml_connections[0].metadata[0].name }
+  }] : []
+
+  saml_connections_volume_mounts = local.saml_connections_enabled ? [{
+    name      = "saml-connections"
+    mountPath = local.saml_connections_dir
+    readOnly  = true
+  }] : []
+
   extra_envs = concat(
     local.saml_audience_env,
     local.external_url_env,
     local.openid_redirect_exact_match_env,
+    local.saml_connections_env,
     [for k, v in var.extra_env : { name = k, value = v }],
   )
 
@@ -178,10 +210,12 @@ locals {
       type = "ClusterIP"
     }
 
-    deployment = {
-      annotations = {
-        "checksum/config" = local.secret_checksum
-      }
+    deployment = merge({
+      # Polis only reads the connections when it starts, so they roll the pods too.
+      annotations = merge(
+        { "checksum/config" = local.secret_checksum },
+        local.saml_connections_enabled ? { "checksum/saml-connections" = nonsensitive(sha256(jsonencode(local.saml_connection_files))) } : {},
+      )
       extraEnvs    = local.extra_envs
       nodeSelector = var.node_selector
       tolerations = [for t in var.tolerations : {
@@ -200,7 +234,10 @@ locals {
           var.resources.limits.cpu != null ? { cpu = var.resources.limits.cpu } : {}
         )
       }
-    }
+      },
+      local.saml_connections_enabled ? { extraVolumes = local.saml_connections_volumes } : {},
+      local.saml_connections_enabled ? { extraVolumeMounts = local.saml_connections_volume_mounts } : {},
+    )
   }, local.image_config, local.image_pull_secrets_config, local.monitoring_config, local.tls_sidecar_config)
 
   merged_helm_values = provider::deepmerge::mergo(local.default_helm_values, var.helm_values)
@@ -216,6 +253,17 @@ resource "kubernetes_secret" "polis" {
   }
 
   data = local.secret_data
+}
+
+resource "kubernetes_secret" "saml_connections" {
+  count = local.saml_connections_enabled ? 1 : 0
+
+  metadata {
+    name      = "${var.release_name}-saml-connections"
+    namespace = local.namespace
+  }
+
+  data = local.saml_connection_files
 }
 
 resource "helm_release" "polis" {

@@ -307,15 +307,24 @@ variable "upstream_identity_providers" {
 }
 
 variable "saml_providers" {
-  description = "SAML sign-in providers exposed via the Kratos SAML method (selfservice.methods.saml), used for Ory Polis (the jackson SAML-to-OIDC bridge). Each entry renders as a 'Sign in with X' button whose SAML callback is https://<kratos_fqdn>/self-service/methods/saml/callback/<id>. Leave as [] when no SAML sign-in is configured. allowed_email_domains, allowed_groups and group_prefix work as in upstream_identity_providers; require_email_verified defaults to false, since SAML assertions carry no email_verified claim."
+  description = <<-EOT
+    SAML sign-in providers, which reach Kratos's SAML method through Ory Polis. Each entry renders as a 'Sign in with X' button. Leave as [] when no SAML sign-in is configured.
+
+    Each entry needs the IdP's metadata in raw_idp_metadata_xml. At the IdP, set the single sign-on (ACS) URL to https://<polis_fqdn>/api/oauth/saml and the audience to polis_saml_audience (https://saml.boxyhq.com when that is null).
+
+    - Leave out client_id, client_secret, issuer_url, auth_url and token_url to have the connection registered in Polis for you. This requires enable_polis, and an id of lowercase letters, digits and '-'.
+    - Set all five to use a connection you registered in Polis yourself, with https://<kratos_fqdn>/self-service/methods/saml/callback/<id> as its redirect URL.
+
+    allowed_email_domains, allowed_groups and group_prefix work as in upstream_identity_providers; require_email_verified defaults to false, since SAML assertions carry no email_verified claim.
+  EOT
   type = list(object({
     id                     = string
     label                  = optional(string)
-    client_id              = string
-    client_secret          = string
-    issuer_url             = string
-    auth_url               = string
-    token_url              = string
+    client_id              = optional(string)
+    client_secret          = optional(string)
+    issuer_url             = optional(string)
+    auth_url               = optional(string)
+    token_url              = optional(string)
     raw_idp_metadata_xml   = string
     allowed_email_domains  = list(string)
     allowed_groups         = optional(list(string))
@@ -325,6 +334,40 @@ variable "saml_providers" {
   default   = []
   nullable  = false
   sensitive = true
+
+  validation {
+    condition = alltrue([
+      for p in var.saml_providers : length(distinct([
+        for v in [p.client_id, p.client_secret, p.issuer_url, p.auth_url, p.token_url] : v == null
+      ])) == 1
+    ])
+    error_message = "Every saml_providers entry needs either all of client_id, client_secret, issuer_url, auth_url and token_url, or none of them."
+  }
+
+  validation {
+    condition     = var.enable_polis || alltrue([for p in var.saml_providers : p.client_id != null])
+    error_message = "saml_providers entries without a client_id are registered in Polis, so they need enable_polis = true."
+  }
+
+  validation {
+    condition = alltrue([
+      for p in var.saml_providers : p.client_id != null || can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", p.id))
+    ])
+    error_message = "The id of a saml_providers entry without a client_id must be lowercase letters, digits and '-', at most 63 characters."
+  }
+
+  validation {
+    condition     = length(distinct([for p in var.saml_providers : p.id])) == length(var.saml_providers)
+    error_message = "Every saml_providers entry needs its own id."
+  }
+
+  # Polis does not become ready when it cannot parse the metadata.
+  validation {
+    condition = alltrue([
+      for p in var.saml_providers : p.client_id != null || can(regex("<([A-Za-z0-9_.-]+:)?EntityDescriptor[\\s>]", p.raw_idp_metadata_xml))
+    ])
+    error_message = "raw_idp_metadata_xml must be SAML metadata XML with an EntityDescriptor element."
+  }
 }
 
 # Escape hatches for chart overrides -----------------------------------------
